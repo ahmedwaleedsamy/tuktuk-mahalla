@@ -16,6 +16,7 @@ window.__errs=[];
 window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=document.getElementById('err');if(!d){d=document.createElement('pre');d.id='err';d.style.cssText='position:fixed;bottom:0;left:0;z-index:99;color:#ff6b6b;font:11px monospace;background:#000;padding:4px;max-width:100%';document.body.appendChild(d);}d.textContent+=m+' @'+l+':'+c+'\n';};
 </script>
 <link rel="stylesheet" href="style.css">
+<style>.diffbtns{display:flex;gap:6px;flex-wrap:wrap}.diffbtns button.on{background:#f0c04a;color:#171420;border-color:#f0c04a}</style>
 </head>
 <body>
 <canvas id="game"></canvas>
@@ -61,6 +62,8 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
 <div id="settings" class="overlay hidden">
   <div class="card settings-card">
     <h2>إعدادات اللعبة</h2>
+    <div class="srow"><span>الصعوبة</span><div class="diffbtns"><button type="button" data-diff="easy" class="ghost mini">سهل</button><button type="button" data-diff="normal" class="ghost mini">عادي</button><button type="button" data-diff="hard" class="ghost mini">صعب</button></div></div>
+    <div class="srow"><span>وضع اللعب</span><div class="diffbtns"><button type="button" data-mode="fare" class="ghost mini">مشاوير</button><button type="button" data-mode="free" class="ghost mini">طيران حر</button><button type="button" data-mode="chase" class="ghost mini">مطاردة</button><button type="button" data-mode="rush" class="ghost mini">زحمة</button></div></div>
     <div class="srow"><span>ارتفاع الكاميرا</span><input type="range" id="s-camHeight" min="1.4" max="6.5" step="0.1"><b class="sv"></b></div>
     <div class="srow"><span>بُعد الكاميرا</span><input type="range" id="s-camDist" min="3.5" max="14" step="0.5"><b class="sv"></b></div>
     <div class="srow"><span>زاوية الرؤية</span><input type="range" id="s-camFov" min="45" max="85" step="1"><b class="sv"></b></div>
@@ -80,6 +83,10 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
     <div class="srow"><span>خفة الدركسيون</span><input type="range" id="s-steering" min="0.6" max="2" step="0.05"><b class="sv"></b></div>
     <div class="srow"><span>موسيقى اللعبة</span><label class="filebtn">اختار ملف<input type="file" id="s-musicfile" accept="audio/*"></label></div>
     <div class="srow"><span>اسم التراك</span><b id="s-musicname" class="mname">مفيش تراك</b></div>
+    <div class="srow"><span>حقوق التراك</span><b id="s-musiccredit" class="mname"></b></div>
+    <div class="srow"><span>البلاي ليست</span><div class="diffbtns"><button type="button" id="s-plPrev" class="ghost mini">السابق</button><button type="button" id="s-plNext" class="ghost mini">التالي</button><button type="button" id="s-plShuffle" class="ghost mini">عشوائي</button></div></div>
+    <div class="srow"><span>جودة الجرافيك</span><select id="s-quality"><option value="high">عالية</option><option value="low">خفيفة</option></select><span style="font-size:12px;color:#aaa">بتتطبق بعد إعادة التحميل</span></div>
+    <div class="srow"><span>امسح التقدم</span><button id="s-resetprog" class="ghost mini">مسح أحسن مشوار</button></div>
     <div class="srow"><span>مستوى الموسيقى</span><input type="range" id="s-musicVol" min="0" max="1" step="0.05"><b class="sv"></b></div>
     <div class="srow"><span>الموسيقى شغالة</span><input type="checkbox" id="s-musicOn"></div>
     <div class="srow"><span>امسح التراك</span><button id="s-musicclear" class="ghost mini">مسح</button></div>
@@ -99,10 +106,13 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
       <li><b>يمين الشاشة</b> بنزين وفرامل</li>
       <li><b>شمال الشاشة</b> يمين وشمال</li>
       <li><b>البوق</b> بيخلي الناس تبعد</li>
+      <li><b>P</b> إيقاف مؤقت</li>
       <li><b>⚙ الإعدادات</b> الكاميرا والعربيات والوقت والصوت</li>
     </ul>
+    <div class="srow"><span>وضع اللعب</span><div class="diffbtns"><button type="button" data-mode="fare" class="ghost mini">مشاوير</button><button type="button" data-mode="free" class="ghost mini">طيران حر</button><button type="button" data-mode="chase" class="ghost mini">مطاردة</button><button type="button" data-mode="rush" class="ghost mini">زحمة</button></div></div>
     <button id="play" class="big">يلا بينا</button>
     <div class="best">أحسن مشوار: <span id="best">0</span> ج</div>
+    <div class="credit">الموسيقى (CC BY 4.0): Desert City، Ibn Al-Noor، Return of the Mummy — Kevin MacLeod (incompetech.com) • Wandering Desert Caravan — BudgetPixel (budgetpixel.com)</div>
     <div class="credit">خريطة الشوارع من <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> © مساهمو OpenStreetMap</div>
   </div>
 </div>
@@ -112,16 +122,17 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
     <h2>وقفة صغيرة</h2>
     <button id="resume" class="big">كمّل</button>
     <button id="restart" class="ghost">من الأول</button>
+    <button id="pause-settings" class="ghost">الإعدادات</button>
     <div class="credit">خريطة الشوارع من <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> © مساهمو OpenStreetMap</div>
   </div>
 </div>
 
 <div id="over" class="overlay hidden">
   <div class="card small">
-    <h2>خلص الوقت</h2>
+    <h2 id="overtitle">خلص الوقت</h2>
     <p class="lead" id="overtext">الراكب زهق ونزل. جرّب تاني.</p>
     <div class="score"><span id="overmoney">0</span> ج</div>
-    <div class="best">مشاوير: <span id="overfares">0</span></div>
+    <div class="best"><span id="overlabel">مشاوير:</span> <span id="overfares">0</span></div>
     <button id="again" class="big">تاني</button>
   </div>
 </div>
