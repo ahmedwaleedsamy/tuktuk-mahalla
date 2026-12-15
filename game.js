@@ -103,7 +103,23 @@ for (const r of roads) {
   roadWeightTotal += L;
   roadWeights.push(roadWeightTotal);
 }
-let CORE = null;   // keep the shift inside the dense downtown
+const CORE = { x: WORLD_W / 2, y: WORLD_H / 2, r: 540 };   // keep the shift inside the dense downtown
+function nearestRoadPoint(cx, cy) {
+  let best = null, bd = Infinity;
+  for (const r of roads) {
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const a = r.pts[i], b = r.pts[i + 1];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const L2 = dx * dx + dy * dy || 1;
+      let t = ((cx - a.x) * dx + (cy - a.y) * dy) / L2;
+      t = Math.max(0, Math.min(1, t));
+      const x = a.x + dx * t, y = a.y + dy * t;
+      const d = dist2(x, y, cx, cy);
+      if (d < bd) { bd = d; best = { x, y, road: r }; }
+    }
+  }
+  return best;
+}
 function roadPoint(minFromPlayer) {
   for (let tries = 0; tries < 60; tries++) {
     const target = Math.random() * roadWeightTotal;
@@ -209,10 +225,10 @@ function nearbyBuildings(x, y) {
 })();
 
 /* ---------- props along the streets ---------- */
-function addCart(x, y, angle) { solids.push({ type: 'cart', x, y, w: 54, h: 30, angle }); }
-function addVan(x, y, angle) { solids.push({ type: 'van', x, y, w: 74, h: 36, angle, color: pick(['#dfe6ee', '#e8dfc8', '#cfe0d6']) }); }
-function addPalm(x, y) { solids.push({ type: 'palm', x, y, w: 16, h: 16, angle: 0 }); }
-function addKiosk(x, y) { solids.push({ type: 'kiosk', x, y, w: 44, h: 34, angle: 0, color: pick(['#3f8f6f', '#d9534f', '#3d6ea8']) }); }
+function addCart(x, y, angle) { solids.push({ type: 'cart', x, y, w: 11, h: 6, angle }); }
+function addVan(x, y, angle) { solids.push({ type: 'van', x, y, w: 15, h: 7, angle, color: pick(['#dfe6ee', '#e8dfc8', '#cfe0d6']) }); }
+function addPalm(x, y) { solids.push({ type: 'palm', x, y, w: 4, h: 4, angle: 0 }); }
+function addKiosk(x, y) { solids.push({ type: 'kiosk', x, y, w: 9, h: 7, angle: 0, color: pick(['#3f8f6f', '#d9534f', '#3d6ea8']) }); }
 
 function populate() {
   for (let i = 0; i < 120; i++) {
@@ -238,7 +254,7 @@ function populate() {
   for (let i = 0; i < 26; i++) { const p = shoulderPoint(0); addKiosk(p.x, p.y); }
   for (let i = 0; i < 10; i++) {
     const p = shoulderPoint(0);
-    solids.push({ type: 'tuktuk', x: p.x, y: p.y, w: 46, h: 30, angle: rand(0, TAU), color: pick(['#2f6fb0', '#d9534f', '#3f8f6f', '#d9a13c']) });
+    solids.push({ type: 'tuktuk', x: p.x, y: p.y, w: 9, h: 6, angle: rand(0, TAU), color: pick(['#2f6fb0', '#d9534f', '#3f8f6f', '#d9a13c']) });
   }
   for (let i = 0; i < 90; i++) { const p = shoulderPoint(0); addPalm(p.x, p.y); }
 }
@@ -455,10 +471,9 @@ function endShift() {
 }
 function resetGame() {
   game.money = 0; game.fares = 0; game.misses = 0; game.state = 'play';
-  const sp = roadPoint(0);
+  const sp = nearestRoadPoint(CORE.x, CORE.y);
   player.x = sp.x; player.y = sp.y;
   player.angle = roadAngleAt(sp); player.speed = 0;
-  CORE = { x: sp.x, y: sp.y, r: 760 };
   cam3.init = false;
   syncHud();
   newFare();
@@ -537,14 +552,15 @@ function updatePlayer(dt) {
   // off the tarmac you slow down; buildings stop you
   const nearRoad = nearestRoad(player.x, player.y, 160);
   if (!nearRoad || nearRoad.edge > 4) {
-    player.speed *= 0.955;
-    if (nearRoad && nearRoad.edge < 40) {
-      // ease the tuk-tuk back towards the tarmac
+    // off the tarmac: slow down and swing back towards the street
+    player.speed *= 0.94;
+    if (nearRoad) {
       const want = Math.atan2(nearRoad.cy - player.y, nearRoad.cx - player.x);
       let dd = want - player.angle;
       while (dd > Math.PI) dd -= TAU;
       while (dd < -Math.PI) dd += TAU;
-      if (Math.abs(player.speed) > 4) player.angle += dd * 0.9 * dt;
+      if (Math.abs(player.speed) > 3) player.angle += dd * 1.7 * dt;
+      if (Math.abs(player.speed) > 55) player.speed *= 0.985;
     }
   }
   for (const id of nearbyBuildings(player.x, player.y)) {
@@ -1017,7 +1033,7 @@ function drawSky() {
   rg.addColorStop(1, 'rgba(255,140,80,0)');
   ctx.fillStyle = rg;
   ctx.fillRect(0, 0, W, cam3.horizon + 2);
-  ctx.fillStyle = '#6d6151';
+  ctx.fillStyle = '#655d52';
   ctx.fillRect(0, cam3.horizon, W, H - cam3.horizon);
 }
 
@@ -1035,6 +1051,7 @@ function clipSegNear(a, b) {
 
 function drawGround3D() {
   const R = 620;
+  for (let pass = 0; pass < 2; pass++)
   for (const r of roads) {
     if (r.maxx < cam3.x - R || r.minx > cam3.x + R || r.maxy < cam3.y - R || r.miny > cam3.y + R) continue;
     for (let i = 0; i < r.pts.length - 1; i++) {
@@ -1057,11 +1074,14 @@ function drawGround3D() {
       const sw = hw + 4;
       const s1 = proj(a.x + ux * sw, a.y + uy * sw, 0), s2 = proj(b.x + ux * sw, b.y + uy * sw, 0);
       const s3 = proj(b.x - ux * sw, b.y - uy * sw, 0), s4 = proj(a.x - ux * sw, a.y - uy * sw, 0);
-      if (s1 && s2 && s3 && s4) {
-        ctx.fillStyle = shade('#9c8f74', fogf);
-        ctx.beginPath();
-        ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.lineTo(s3.x, s3.y); ctx.lineTo(s4.x, s4.y);
-        ctx.closePath(); ctx.fill();
+      if (pass === 0) {
+        if (s1 && s2 && s3 && s4) {
+          ctx.fillStyle = shade('#9c8f74', fogf);
+          ctx.beginPath();
+          ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.lineTo(s3.x, s3.y); ctx.lineTo(s4.x, s4.y);
+          ctx.closePath(); ctx.fill();
+        }
+        continue;
       }
       ctx.fillStyle = shade('#3a3941', fogf);
       ctx.beginPath();
@@ -1161,7 +1181,7 @@ function drawCity3D() {
 
 function drawActor3D(x, y, hgt, w, color, kind) {
   const p = proj(x, y, 0);
-  if (!p || p.f > 620) return;
+  if (!p || p.f > 620 || p.f < 22) return;
   const h = hgt * p.k;
   const wpx = w * p.k;
   if (h < 1.5) return;
@@ -1192,7 +1212,7 @@ function drawActors3D() {
   const items = [];
   for (const p of peds) {
     const d = Math.hypot(p.x - cam3.x, p.y - cam3.y);
-    if (d < 600) items.push({ d, kind: 'ped', x: p.x, y: p.y, h: 7, w: 3, c: p.color });
+    if (d < 600) items.push({ d, kind: 'ped', x: p.x, y: p.y, h: 3.6, w: 1.6, c: p.color });
   }
   for (const c of traffic) {
     const d = Math.hypot(c.x - cam3.x, c.y - cam3.y);
@@ -1201,7 +1221,7 @@ function drawActors3D() {
   for (const s of solids) {
     if (s.type === 'palm') continue;
     const d = Math.hypot(s.x - cam3.x, s.y - cam3.y);
-    if (d < 320) items.push({ d, kind: 'car', x: s.x, y: s.y, h: s.type === 'van' ? 6 : 4, w: s.w * 0.7, c: s.color || '#b98a4a' });
+    if (d < 320) items.push({ d, kind: 'car', x: s.x, y: s.y, h: s.type === 'van' ? 6 : 4, w: s.w, c: s.color || '#b98a4a' });
   }
   items.sort((a, b) => b.d - a.d);
   for (const it of items) drawActor3D(it.x, it.y, it.h, it.w, it.c, it.kind);
