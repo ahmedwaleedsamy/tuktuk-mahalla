@@ -4,18 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#141018">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f6fb0'/%3E%3Crect x='14' y='18' width='30' height='28' rx='6' fill='%23f0c04a'/%3E%3Ccircle cx='20' cy='48' r='5' fill='%231b1b20'/%3E%3Ccircle cx='38' cy='48' r='5' fill='%231b1b20'/%3E%3C/svg%3E">
 <title>توك توك المحلة</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
 <script>
-window.onerror=function(m,src,l,c){document.title='ERR '+m+' @'+l;var d=document.getElementById('err');if(!d){d=document.createElement('pre');d.id='err';d.style.cssText='position:fixed;bottom:0;left:0;z-index:99;color:#ff6b6b;font:11px monospace;background:#000;padding:4px;max-width:100%';document.body.appendChild(d);}d.textContent+=m+' @'+l+':'+c+'\n';};
+window.__errs=[];
+window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=document.getElementById('err');if(!d){d=document.createElement('pre');d.id='err';d.style.cssText='position:fixed;bottom:0;left:0;z-index:99;color:#ff6b6b;font:11px monospace;background:#000;padding:4px;max-width:100%';document.body.appendChild(d);}d.textContent+=m+' @'+l+':'+c+'\n';};
 </script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <canvas id="game"></canvas>
+<div id="labels"></div>
 
 <div id="hud">
   <div class="hud-row">
@@ -28,6 +32,8 @@ window.onerror=function(m,src,l,c){document.title='ERR '+m+' @'+l;var d=document
   </div>
   <div id="street"></div>
 </div>
+
+<div id="arrow"><span id="arrowt"></span></div>
 
 <button id="horn" class="round-btn" aria-label="كلاكس">بوق</button>
 <button id="pause" class="round-btn small" aria-label="وقف">II</button>
@@ -45,6 +51,35 @@ window.onerror=function(m,src,l,c){document.title='ERR '+m+' @'+l;var d=document
 
 <div id="toast"></div>
 
+<button id="gear" class="round-btn small gear" aria-label="إعدادات">⚙</button>
+
+<div id="settings" class="overlay hidden">
+  <div class="card settings-card">
+    <h2>إعدادات اللعبة</h2>
+    <div class="srow"><span>ارتفاع الكاميرا</span><input type="range" id="s-camHeight" min="1.4" max="6.5" step="0.1"><b class="sv"></b></div>
+    <div class="srow"><span>بُعد الكاميرا</span><input type="range" id="s-camDist" min="3.5" max="14" step="0.5"><b class="sv"></b></div>
+    <div class="srow"><span>زاوية الرؤية</span><input type="range" id="s-camFov" min="45" max="85" step="1"><b class="sv"></b></div>
+    <div class="srow"><span>عربيات في الشارع</span><input type="range" id="s-traffic" min="0" max="20" step="1"><b class="sv"></b></div>
+    <div class="srow"><span>عدد المشاة</span><input type="range" id="s-pedCount" min="0" max="40" step="2"><b class="sv"></b></div>
+    <div class="srow"><span>المشاة شغالين</span><input type="checkbox" id="s-peds"></div>
+    <div class="srow"><span>وقت اليوم</span>
+      <select id="s-tod">
+        <option value="dusk">مغربية</option>
+        <option value="day">نهار</option>
+        <option value="night">ليل</option>
+      </select>
+    </div>
+    <div class="srow"><span>الصوت</span><input type="checkbox" id="s-sound"></div>
+    <div class="srow"><span>أسماء الشوارع</span><input type="checkbox" id="s-labels"></div>
+    <div class="srow"><span>أقصى سرعة (كم/س)</span><input type="range" id="s-topSpeed" min="30" max="90" step="5"><b class="sv"></b></div>
+    <div class="srow"><span>خفة الدركسيون</span><input type="range" id="s-steering" min="0.6" max="2" step="0.05"><b class="sv"></b></div>
+    <div class="sbtns">
+      <button id="s-reset" class="ghost">رجّع الافتراضي</button>
+      <button id="s-close" class="big">تمام</button>
+    </div>
+  </div>
+</div>
+
 <div id="start" class="overlay">
   <div class="card">
     <div class="kicker">لعبة سواقة</div>
@@ -54,6 +89,7 @@ window.onerror=function(m,src,l,c){document.title='ERR '+m+' @'+l;var d=document
       <li><b>يمين الشاشة</b> بنزين وفرامل</li>
       <li><b>شمال الشاشة</b> يمين وشمال</li>
       <li><b>البوق</b> بيخلي الناس تبعد</li>
+      <li><b>⚙ الإعدادات</b> الكاميرا والعربيات والوقت والصوت</li>
     </ul>
     <button id="play" class="big">يلا بينا</button>
     <div class="best">أحسن مشوار: <span id="best">0</span> ج</div>
@@ -81,6 +117,6 @@ window.onerror=function(m,src,l,c){document.title='ERR '+m+' @'+l;var d=document
 </div>
 
 <script src="streets.js"></script>
-<script src="game.js"></script>
+<script type="module" src="game3.js"></script>
 </body>
 </html>
