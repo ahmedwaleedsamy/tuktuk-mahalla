@@ -103,6 +103,7 @@ for (const r of roads) {
   roadWeightTotal += L;
   roadWeights.push(roadWeightTotal);
 }
+let CORE = null;   // keep the shift inside the dense downtown
 function roadPoint(minFromPlayer) {
   for (let tries = 0; tries < 60; tries++) {
     const target = Math.random() * roadWeightTotal;
@@ -114,6 +115,7 @@ function roadPoint(minFromPlayer) {
     const t = Math.random();
     const x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
     if (minFromPlayer && player && dist2(x, y, player.x, player.y) < minFromPlayer * minFromPlayer) continue;
+    if (CORE && dist2(x, y, CORE.x, CORE.y) > CORE.r * CORE.r) continue;
     return { x, y, road: r };
   }
   const r = roads[0];
@@ -314,7 +316,7 @@ for (let i = 0; i < 110; i++) {
 }
 
 const traffic = [];
-for (let i = 0; i < 48; i++) {
+for (let i = 0; i < 80; i++) {
   const r = pick(roads);
   traffic.push({
     road: r,
@@ -383,7 +385,7 @@ el.best.textContent = fmt(game.best);
 
 /* ---------- fares ---------- */
 function newFare() {
-  const p = roadPoint(620);
+  const p = roadPoint(340);
   game.pickup = { x: p.x, y: p.y, bob: 0 };
   game.dest = null;
   game.mode = 'pickup';
@@ -393,7 +395,7 @@ function newFare() {
   el.taskline.textContent = 'روح ناحية الراكب اللي رافع إيده';
 }
 function boardPassenger() {
-  const d = rand(700, 1500) + Math.min(game.fares * 45, 700);
+  const d = rand(430, 900) + Math.min(game.fares * 40, 420);
   let p = roadPoint(0), tries = 0;
   while (dist2(p.x, p.y, player.x, player.y) < d * d * 0.55 && tries++ < 40) p = roadPoint(0);
   game.dest = { x: p.x, y: p.y };
@@ -456,6 +458,7 @@ function resetGame() {
   const sp = roadPoint(0);
   player.x = sp.x; player.y = sp.y;
   player.angle = roadAngleAt(sp); player.speed = 0;
+  CORE = { x: sp.x, y: sp.y, r: 760 };
   cam3.init = false;
   syncHud();
   newFare();
@@ -513,6 +516,18 @@ function updatePlayer(dt) {
   player.x += Math.cos(player.angle) * player.speed * dt;
   player.y += Math.sin(player.angle) * player.speed * dt;
 
+  // stay inside the downtown shift area
+  if (CORE) {
+    const ddx = player.x - CORE.x, ddy = player.y - CORE.y;
+    const dd = Math.hypot(ddx, ddy);
+    if (dd > CORE.r) {
+      const f = dd - CORE.r;
+      player.x -= (ddx / dd) * f;
+      player.y -= (ddy / dd) * f;
+      player.speed *= 0.86;
+    }
+  }
+
   // world edges
   if (player.x < 14) { player.x = 14; player.speed *= -0.2; }
   if (player.x > WORLD_W - 14) { player.x = WORLD_W - 14; player.speed *= -0.2; }
@@ -521,7 +536,17 @@ function updatePlayer(dt) {
 
   // off the tarmac you slow down; buildings stop you
   const nearRoad = nearestRoad(player.x, player.y, 160);
-  if (!nearRoad || nearRoad.edge > 8) player.speed *= 0.985;
+  if (!nearRoad || nearRoad.edge > 4) {
+    player.speed *= 0.955;
+    if (nearRoad && nearRoad.edge < 40) {
+      // ease the tuk-tuk back towards the tarmac
+      const want = Math.atan2(nearRoad.cy - player.y, nearRoad.cx - player.x);
+      let dd = want - player.angle;
+      while (dd > Math.PI) dd -= TAU;
+      while (dd < -Math.PI) dd += TAU;
+      if (Math.abs(player.speed) > 4) player.angle += dd * 0.9 * dt;
+    }
+  }
   for (const id of nearbyBuildings(player.x, player.y)) {
     const b = buildings[id];
     if (pushOutRect({ x: b.x, y: b.y, w: b.w, h: b.h }, player.radius)) bumpBack(8);
@@ -927,29 +952,37 @@ function setupCam() {
   const want = 38;
   let back = want;
   // pull the camera in until the whole player->camera line is clear of buildings
-  for (let k = 1; k >= 0.2; k -= 0.1) {
+  const side = 8;
+  for (let k = 1; k >= 0.12; k -= 0.06) {
     let clear = true;
-    for (let t = 0.15; t <= 1.001; t += 0.17) {
-      const cx = player.x - Math.cos(player.angle) * want * k * t;
-      const cy = player.y - Math.sin(player.angle) * want * k * t;
-      if (insideBuilding(cx, cy)) { clear = false; break; }
+    for (let t = 0.12; t <= 1.001; t += 0.08) {
+      const bx = player.x - Math.cos(player.angle) * want * k * t;
+      const by = player.y - Math.sin(player.angle) * want * k * t;
+      const nx = -Math.sin(player.angle), ny = Math.cos(player.angle);
+      if (insideBuilding(bx, by) || insideBuilding(bx + nx * side, by + ny * side) || insideBuilding(bx - nx * side, by - ny * side)) { clear = false; break; }
     }
     if (clear) { back = want * k; break; }
-    back = want * 0.2;
+    back = want * 0.12;
   }
+  const squeeze = 1 - back / want;
   const tx = player.x - Math.cos(player.angle) * back;
   const ty = player.y - Math.sin(player.angle) * back;
   if (!cam3.init) { cam3.x = tx; cam3.y = ty; cam3.yaw = player.angle; cam3.init = true; }
   const k2 = 1 - Math.pow(0.0000015, lastDt);
   cam3.x += (tx - cam3.x) * k2;
   cam3.y += (ty - cam3.y) * k2;
+  // never let the camera sit inside a wall
+  for (let g = 0; g < 6 && insideBuilding(cam3.x, cam3.y); g++) {
+    cam3.x += (player.x - cam3.x) * 0.3;
+    cam3.y += (player.y - cam3.y) * 0.3;
+  }
   let dy = player.angle - cam3.yaw;
   while (dy > Math.PI) dy -= TAU;
   while (dy < -Math.PI) dy += TAU;
   cam3.yaw += dy * k2;
-  cam3.z = height;
+  cam3.z = height + squeeze * 46;
   cam3.focal = W * 1.05;
-  cam3.horizon = H * 0.46;
+  cam3.horizon = H * (0.46 + squeeze * 0.16);
 }
 
 function proj(wx, wy, wz) {
@@ -988,13 +1021,29 @@ function drawSky() {
   ctx.fillRect(0, cam3.horizon, W, H - cam3.horizon);
 }
 
+function viewF(x, y) {
+  return (x - cam3.x) * Math.cos(cam3.yaw) + (y - cam3.y) * Math.sin(cam3.yaw);
+}
+function clipSegNear(a, b) {
+  const NEAR = 5;
+  let fa = viewF(a.x, a.y), fb = viewF(b.x, b.y);
+  if (fa < NEAR && fb < NEAR) return null;
+  if (fa < NEAR) { const t = (NEAR - fa) / (fb - fa); a = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; }
+  else if (fb < NEAR) { const t = (NEAR - fb) / (fa - fb); b = { x: b.x + (a.x - b.x) * t, y: b.y + (a.y - b.y) * t }; }
+  return [a, b];
+}
+
 function drawGround3D() {
   const R = 620;
   for (const r of roads) {
     if (r.maxx < cam3.x - R || r.minx > cam3.x + R || r.maxy < cam3.y - R || r.miny > cam3.y + R) continue;
     for (let i = 0; i < r.pts.length - 1; i++) {
-      const a = r.pts[i], b = r.pts[i + 1];
+      let a = r.pts[i], b = r.pts[i + 1];
       if (Math.hypot(a.x - cam3.x, a.y - cam3.y) > R && Math.hypot(b.x - cam3.x, b.y - cam3.y) > R) continue;
+      // near-clip so the tarmac right under the camera still draws
+      const cl = clipSegNear(a, b);
+      if (!cl) continue;
+      a = cl[0]; b = cl[1];
       const dx = b.x - a.x, dy = b.y - a.y;
       const L = Math.max(0.001, Math.hypot(dx, dy));
       const ux = -dy / L, uy = dx / L;
@@ -1124,9 +1173,18 @@ function drawActor3D(x, y, hgt, w, color, kind) {
     ctx.arc(p.x, p.y - h - wpx * 0.5, wpx * 0.55, 0, TAU);
     ctx.fill();
   } else {
-    ctx.fillRect(p.x - wpx / 2, p.y - h, wpx, h);
-    ctx.fillStyle = shade('#2a2a30', fogf);
-    ctx.fillRect(p.x - wpx / 2, p.y - h * 0.35, wpx, h * 0.2);
+    const topW = wpx * 0.7;
+    ctx.fillStyle = shade(color, fogf);
+    ctx.beginPath();
+    ctx.moveTo(p.x - wpx / 2, p.y);
+    ctx.lineTo(p.x + wpx / 2, p.y);
+    ctx.lineTo(p.x + topW / 2, p.y - h);
+    ctx.lineTo(p.x - topW / 2, p.y - h);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = shade('#20242e', fogf);
+    ctx.fillRect(p.x - topW / 2, p.y - h, topW, Math.max(1, h * 0.16));
+    ctx.fillStyle = 'rgba(255,220,150,.35)';
+    ctx.fillRect(p.x - topW / 2, p.y - h * 0.55, topW, Math.max(1, h * 0.1));
   }
 }
 
