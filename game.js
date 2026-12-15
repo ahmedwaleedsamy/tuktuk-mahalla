@@ -186,6 +186,23 @@ function nearbyBuildings(x, y) {
       addBuilding(b);
     }
   }
+  // smaller workshops and sheds in the gaps
+  for (let gx = 40; gx < WORLD_W - 40; gx += 62) {
+    for (let gy = 40; gy < WORLD_H - 40; gy += 62) {
+      if (Math.random() < 0.55) continue;
+      const cx = gx + rand(-12, 12), cy = gy + rand(-12, 12);
+      const w = rand(26, 46), h = rand(26, 46);
+      const nr = nearestRoad(cx, cy, 120);
+      if (!nr || nr.edge < 7) continue;
+      let clash = false;
+      for (const id of nearbyBuildings(cx, cy)) {
+        const o = buildings[id];
+        if (cx > o.x - w / 2 - 6 && cx < o.x + o.w + w / 2 + 6 && cy > o.y - h / 2 - 6 && cy < o.y + o.h + h / 2 + 6) { clash = true; break; }
+      }
+      if (clash) continue;
+      addBuilding({ x: cx - w / 2, y: cy - h / 2, w, h, wall: pick(WALLS), roof: pick(['#b09a80', '#a89075', '#bda78c']), tanks: [], rooms: [] });
+    }
+  }
 })();
 
 /* ---------- props along the streets ---------- */
