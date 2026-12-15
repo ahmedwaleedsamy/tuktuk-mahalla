@@ -22,158 +22,205 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const dist2 = (ax, ay, bx, by) => { const dx = ax - bx, dy = ay - by; return dx * dx + dy * dy; };
 const lerp = (a, b, t) => a + (b - a) * t;
 
-/* ---------- city layout ---------- */
-const ROAD = 148;
-const BLOCK = 296;
-const COLS = 6, ROWS = 6;
-const STEP = BLOCK + ROAD;
-const WORLD_W = COLS * BLOCK + (COLS + 1) * ROAD;
-const WORLD_H = ROWS * BLOCK + (ROWS + 1) * ROAD;
+/* ---------- city: real street network from OpenStreetMap (ODbL) ---------- */
+const ROOFS = ['#c9a98c', '#bfa48d', '#d3b79b', '#b89a83', '#cbb095', '#c4a98e'];
+const WALLS = ['#e6d3ba', '#dcc6ab', '#e9d9c2', '#d6bfa5', '#e2cdb4', '#d8c4a9'];
+const CLS_W = { trunk: 40, primary: 34, secondary: 28, tertiary: 23, residential: 19 };
+const WORLD_W = OSM_W, WORLD_H = OSM_H;
+const roads = [];
+for (const st of STREETS) {
+  for (const poly of st.p) {
+    if (!poly || poly.length < 2) continue;
+    const pts = poly.map(q => ({ x: q[0], y: q[1] }));
+    let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+    for (const q of pts) { if (q.x < minx) minx = q.x; if (q.x > maxx) maxx = q.x; if (q.y < miny) miny = q.y; if (q.y > maxy) maxy = q.y; }
+    roads.push({ name: st.n, cls: st.c, w: CLS_W[st.c] || 22, pts, minx, miny, maxx, maxy });
+  }
+}
 
-const blocks = [];
-const solids = [];   // carts, vans, palms, kiosks — solid obstacles
+const solids = [];   // carts, vans, kiosks, palms, parked tuk-tuks
 const holes = [];    // potholes
-const junk = [];     // trash / water puddles (slow)
-const bumps = [];   // speed bumps (مطبات)
+const junk = [];     // trash and puddles
+const bumps = [];    // speed bumps (مطبات)
 
-const ROOFS = ['#c9a98c', '#bfa48d', '#d3b79b', '#b89a83', '#cbb095'];
-const WALLS = ['#e6d3ba', '#dcc6ab', '#e9d9c2', '#d6bfa5', '#e2cdb4'];
-const AWNINGS = ['#d9534f', '#3f8f6f', '#3d6ea8', '#d9a13c', '#7b4f9e'];
-const SIGNS = ['كشري', 'بقالة', 'مخبز', 'فرن', 'صيدلية', 'قهوة', 'جزار', 'حلاق', 'عصير', 'موبايلات', 'بلاستيك', 'خضار'];
-
-function makeBlock(i, j) {
-  const x = ROAD + i * STEP, y = ROAD + j * STEP;
-  const b = {
-    x, y, w: BLOCK, h: BLOCK,
-    inner: { x: x + 30, y: y + 30, w: BLOCK - 60, h: BLOCK - 60 },
-    wall: pick(WALLS), roof: pick(ROOFS),
-    split: Math.random() < 0.6 ? rand(0.35, 0.65) : 0,
-    vertical: Math.random() < 0.5,
-    awning: pick(AWNINGS), sign: pick(SIGNS),
-    tanks: [], dishes: [], rooms: [], laundry: []
-  };
-  const n = randInt(2, 4);
-  for (let k = 0; k < n; k++) {
-    b.tanks.push({ x: rand(0.14, 0.86), y: rand(0.14, 0.86), r: rand(9, 15) });
+/* segment grid for distance queries */
+const SEG_CELL = 200;
+const segGrid = new Map();
+const segs = [];
+for (const r of roads) {
+  for (let i = 0; i < r.pts.length - 1; i++) {
+    const a = r.pts[i], b = r.pts[i + 1];
+    const id = segs.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, w: r.w, name: r.name, cls: r.cls }) - 1;
+    const minx = Math.min(a.x, b.x) - r.w, maxx = Math.max(a.x, b.x) + r.w;
+    const miny = Math.min(a.y, b.y) - r.w, maxy = Math.max(a.y, b.y) + r.w;
+    for (let cx = Math.floor(minx / SEG_CELL); cx <= Math.floor(maxx / SEG_CELL); cx++) {
+      for (let cy = Math.floor(miny / SEG_CELL); cy <= Math.floor(maxy / SEG_CELL); cy++) {
+        const k = cx + ',' + cy;
+        let arr = segGrid.get(k);
+        if (!arr) segGrid.set(k, arr = []);
+        arr.push(id);
+      }
+    }
   }
-  for (let k = 0; k < randInt(1, 2); k++) {
-    b.dishes.push({ x: rand(0.12, 0.88), y: rand(0.12, 0.88), r: rand(7, 11) });
-  }
-  const rn = randInt(1, 2);
-  for (let k = 0; k < rn; k++) {
-    b.rooms.push({
-      x: rand(0.05, 0.55), y: rand(0.05, 0.55),
-      w: rand(0.28, 0.44), h: rand(0.22, 0.36),
-      c: pick(['#c2a789', '#b79b7d', '#cdb497', '#ae9276'])
-    });
-  }
-  if (Math.random() < 0.5) {
-    b.laundry.push({ x: rand(0.15, 0.6), y: rand(0.6, 0.85), w: rand(0.2, 0.32) });
-  }
-  blocks.push(b);
-  return b;
-}
-for (let j = 0; j < ROWS; j++) for (let i = 0; i < COLS; i++) makeBlock(i, j);
-
-/* real El Mahalla El Kubra street names (first set from Ahmed; his full list replaces these) */
-const STREETS_V = ['شارع الحرية', 'شارع سعد شحاتة', 'شارع عبد المنعم خليل', 'شارع شكري القوتلي'];
-const STREETS_H = ['شارع ٢٣ يوليو', 'شارع العظماء', 'شارع أبو الفضل'];
-const vNames = [], hNames = [];
-for (let k = 0; k <= COLS; k++) vNames.push(STREETS_V[k % STREETS_V.length]);
-for (let k = 0; k <= ROWS; k++) hNames.push(STREETS_H[k % STREETS_H.length]);
-
-function inBlock(px, py, pad) {
-  for (const b of blocks) {
-    if (px > b.x - pad && px < b.x + b.w + pad && py > b.y - pad && py < b.y + b.h + pad) return b;
-  }
-  return null;
 }
 
-/* road point: somewhere on a road corridor, not inside a block */
+function segDist(px, py, sg) {
+  const dx = sg.x2 - sg.x1, dy = sg.y2 - sg.y1;
+  const L2 = dx * dx + dy * dy;
+  let t = L2 ? ((px - sg.x1) * dx + (py - sg.y1) * dy) / L2 : 0;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const cx = sg.x1 + t * dx, cy = sg.y1 + t * dy;
+  return { d: Math.hypot(px - cx, py - cy), t, cx, cy };
+}
+
+function nearestRoad(px, py, radius) {
+  const rad = radius || 140;
+  const cells = Math.max(1, Math.ceil(rad / SEG_CELL));
+  const cx0 = Math.floor(px / SEG_CELL), cy0 = Math.floor(py / SEG_CELL);
+  let best = null, bestEdge = Infinity;
+  for (let cx = cx0 - cells; cx <= cx0 + cells; cx++) {
+    for (let cy = cy0 - cells; cy <= cy0 + cells; cy++) {
+      const arr = segGrid.get(cx + ',' + cy);
+      if (!arr) continue;
+      for (const id of arr) {
+        const sg = segs[id];
+        const r = segDist(px, py, sg);
+        const edge = r.d - sg.w / 2;
+        if (edge < bestEdge) { bestEdge = edge; best = { seg: sg, d: r.d, edge, t: r.t, cx: r.cx, cy: r.cy }; }
+      }
+    }
+  }
+  return best;
+}
+
+/* a point somewhere on the street network, weighted by street length */
+const roadWeights = [];
+let roadWeightTotal = 0;
+for (const r of roads) {
+  let L = 0;
+  for (let i = 0; i < r.pts.length - 1; i++) L += Math.hypot(r.pts[i + 1].x - r.pts[i].x, r.pts[i + 1].y - r.pts[i].y);
+  r.len = L;
+  roadWeightTotal += L;
+  roadWeights.push(roadWeightTotal);
+}
 function roadPoint(minFromPlayer) {
   for (let tries = 0; tries < 60; tries++) {
-    const vertical = Math.random() < 0.5;
-    let x, y;
-    if (vertical) {
-      const k = randInt(0, COLS);
-      x = k * STEP + rand(20, ROAD - 20);
-      y = rand(40, WORLD_H - 40);
-    } else {
-      const k = randInt(0, ROWS);
-      y = k * STEP + rand(20, ROAD - 20);
-      x = rand(40, WORLD_W - 40);
-    }
-    if (inBlock(x, y, 8)) continue;
+    const target = Math.random() * roadWeightTotal;
+    let idx = 0;
+    while (idx < roadWeights.length - 1 && roadWeights[idx] < target) idx++;
+    const r = roads[idx];
+    const k = randInt(0, r.pts.length - 2);
+    const a = r.pts[k], b = r.pts[k + 1];
+    const t = Math.random();
+    const x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
     if (minFromPlayer && player && dist2(x, y, player.x, player.y) < minFromPlayer * minFromPlayer) continue;
-    return { x, y };
+    return { x, y, road: r };
   }
-  return { x: WORLD_W / 2, y: ROAD / 2 };
+  const r = roads[0];
+  return { x: r.pts[0].x, y: r.pts[0].y, road: r };
 }
 
-/* ---------- static props ---------- */
-function addCart(x, y, angle) {
-  solids.push({ type: 'cart', x, y, w: 54, h: 30, angle });
+/* roadside point: on the shoulder of a street */
+function shoulderPoint(minFromPlayer) {
+  for (let tries = 0; tries < 40; tries++) {
+    const p = roadPoint(minFromPlayer);
+    const a = p.road.pts[0], b = p.road.pts[p.road.pts.length - 1];
+    const ang = Math.atan2(b.y - a.y, b.x - a.x) + Math.PI / 2;
+    const off = p.road.w / 2 + rand(12, 26);
+    const x = p.x + Math.cos(ang) * off * pick([-1, 1]);
+    const y = p.y + Math.sin(ang) * off * pick([-1, 1]);
+    const nr = nearestRoad(x, y, 120);
+    if (nr && nr.edge > 6) return { x, y };
+  }
+  return roadPoint(minFromPlayer);
 }
-function addVan(x, y, angle) {
-  solids.push({ type: 'van', x, y, w: 74, h: 36, angle, color: pick(['#dfe6ee', '#e8dfc8', '#cfe0d6']) });
+
+/* ---------- buildings ---------- */
+const buildings = [];
+const bGrid = new Map();
+const B_CELL = 200;
+function addBuilding(b) {
+  const id = buildings.push(b) - 1;
+  for (let cx = Math.floor(b.x / B_CELL); cx <= Math.floor((b.x + b.w) / B_CELL); cx++) {
+    for (let cy = Math.floor(b.y / B_CELL); cy <= Math.floor((b.y + b.h) / B_CELL); cy++) {
+      const k = cx + ',' + cy;
+      let arr = bGrid.get(k);
+      if (!arr) bGrid.set(k, arr = []);
+      arr.push(id);
+    }
+  }
 }
-function addPalm(x, y) {
-  solids.push({ type: 'palm', x, y, w: 16, h: 16, angle: 0 });
+function nearbyBuildings(x, y) {
+  const out = [];
+  const cx = Math.floor(x / B_CELL), cy = Math.floor(y / B_CELL);
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    const arr = bGrid.get((cx + i) + ',' + (cy + j));
+    if (arr) for (const id of arr) out.push(id);
+  }
+  return out;
 }
-function addKiosk(x, y) {
-  solids.push({ type: 'kiosk', x, y, w: 44, h: 34, angle: 0, color: pick(['#3f8f6f', '#d9534f', '#3d6ea8']) });
-}
+
+(function generateBuildings() {
+  for (let gx = 70; gx < WORLD_W - 70; gx += 92) {
+    for (let gy = 70; gy < WORLD_H - 70; gy += 92) {
+      if (Math.random() < 0.1) continue;
+      const cx = gx + rand(-18, 18), cy = gy + rand(-18, 18);
+      const w = rand(52, 104), h = rand(52, 104);
+      const corners = [
+        [cx - w / 2, cy - h / 2], [cx + w / 2, cy - h / 2],
+        [cx - w / 2, cy + h / 2], [cx + w / 2, cy + h / 2], [cx, cy]
+      ];
+      let ok = true;
+      for (const c of corners) {
+        const nr = nearestRoad(c[0], c[1], 160);
+        if (!nr || nr.edge < 11) { ok = false; break; }
+      }
+      if (!ok) continue;
+      const b = {
+        x: cx - w / 2, y: cy - h / 2, w, h,
+        wall: pick(WALLS), roof: pick(ROOFS), tanks: [], rooms: []
+      };
+      const n = randInt(0, 3);
+      for (let k = 0; k < n; k++) b.tanks.push({ x: rand(0.16, 0.84), y: rand(0.16, 0.84), r: rand(7, 13) });
+      if (Math.random() < 0.55) b.rooms.push({ x: rand(0.06, 0.5), y: rand(0.06, 0.5), w: rand(0.3, 0.44), h: rand(0.26, 0.4), c: pick(['#c2a789', '#b79b7d', '#cdb497', '#ae9276']) });
+      addBuilding(b);
+    }
+  }
+})();
+
+/* ---------- props along the streets ---------- */
+function addCart(x, y, angle) { solids.push({ type: 'cart', x, y, w: 54, h: 30, angle }); }
+function addVan(x, y, angle) { solids.push({ type: 'van', x, y, w: 74, h: 36, angle, color: pick(['#dfe6ee', '#e8dfc8', '#cfe0d6']) }); }
+function addPalm(x, y) { solids.push({ type: 'palm', x, y, w: 16, h: 16, angle: 0 }); }
+function addKiosk(x, y) { solids.push({ type: 'kiosk', x, y, w: 44, h: 34, angle: 0, color: pick(['#3f8f6f', '#d9534f', '#3d6ea8']) }); }
 
 function populate() {
-  // potholes: on roads, plenty of them — it's Mahalla
+  for (let i = 0; i < 120; i++) {
+    const p = roadPoint(0);
+    const off = rand(-p.road.w / 3, p.road.w / 3);
+    const a = Math.atan2(p.road.pts[p.road.pts.length - 1].y - p.road.pts[0].y, p.road.pts[p.road.pts.length - 1].x - p.road.pts[0].x) + Math.PI / 2;
+    holes.push({ x: p.x + Math.cos(a) * off, y: p.y + Math.sin(a) * off, r: rand(11, 24) });
+  }
+  for (let i = 0; i < 70; i++) {
+    const p = roadPoint(0);
+    junk.push({ x: p.x + rand(-p.road.w / 2, p.road.w / 2), y: p.y + rand(-p.road.w / 2, p.road.w / 2), r: rand(9, 18), kind: Math.random() < 0.5 ? 'trash' : 'water' });
+  }
+  for (let i = 0; i < 26; i++) {
+    const p = roadPoint(0);
+    const a = Math.atan2(p.road.pts[p.road.pts.length - 1].y - p.road.pts[0].y, p.road.pts[p.road.pts.length - 1].x - p.road.pts[0].x) + Math.PI / 2;
+    bumps.push({ x: p.x, y: p.y, vertical: Math.abs(Math.sin(a)) < 0.5, hit: 0, road: p.road, ang: a });
+  }
   for (let i = 0; i < 46; i++) {
-    const p = roadPoint(0);
-    holes.push({ x: p.x, y: p.y, r: rand(13, 26) });
+    const p = shoulderPoint(0);
+    if (Math.random() < 0.5) addCart(p.x, p.y, rand(0, TAU));
+    else addVan(p.x, p.y, rand(0, TAU));
   }
-  // speed bumps: middle of a road segment, never in an intersection
-  for (let k = 0; k <= COLS; k++) {
-    for (let j = 0; j < ROWS; j++) {
-      if (Math.random() > 0.22) continue;
-      bumps.push({ x: k * STEP + ROAD / 2, y: j * STEP + ROAD + BLOCK / 2, vertical: true, hit: 0 });
-    }
+  for (let i = 0; i < 26; i++) { const p = shoulderPoint(0); addKiosk(p.x, p.y); }
+  for (let i = 0; i < 10; i++) {
+    const p = shoulderPoint(0);
+    solids.push({ type: 'tuktuk', x: p.x, y: p.y, w: 46, h: 30, angle: rand(0, TAU), color: pick(['#2f6fb0', '#d9534f', '#3f8f6f', '#d9a13c']) });
   }
-  for (let k = 0; k <= ROWS; k++) {
-    for (let i = 0; i < COLS; i++) {
-      if (Math.random() > 0.18) continue;
-      bumps.push({ x: i * STEP + ROAD + BLOCK / 2, y: k * STEP + ROAD / 2, vertical: false, hit: 0 });
-    }
-  }
-  // trash and puddles
-  for (let i = 0; i < 40; i++) {
-    const p = roadPoint(0);
-    junk.push({ x: p.x, y: p.y, r: rand(10, 20), kind: Math.random() < 0.55 ? 'trash' : 'water' });
-  }
-  // carts and vans parked at the road edge
-  for (let i = 0; i < 44; i++) {
-    const p = roadPoint(0);
-    if (Math.random() < 0.55) addCart(p.x, p.y, rand(0, TAU));
-    else addVan(p.x, p.y, Math.random() < 0.5 ? 0 : Math.PI / 2);
-  }
-  // parked tuk-tuks
-  for (let i = 0; i < 9; i++) {
-    const p = roadPoint(0);
-    solids.push({ type: 'tuktuk', x: p.x, y: p.y, w: 46, h: 30, angle: Math.random() < 0.5 ? 0 : Math.PI / 2, color: pick(['#2f6fb0', '#d9534f', '#3f8f6f', '#d9a13c']) });
-  }
-  // kiosks on the corners
-  for (let i = 0; i < 24; i++) {
-    const p = roadPoint(0);
-    addKiosk(p.x, p.y);
-  }
-  // palms on sidewalks
-  for (const b of blocks) {
-    const sides = [
-      { x: b.x + rand(10, b.w - 10), y: b.y + 10 },
-      { x: b.x + rand(10, b.w - 10), y: b.y + b.h - 10 },
-      { x: b.x + 10, y: b.y + rand(10, b.h - 10) },
-      { x: b.x + b.w - 10, y: b.y + rand(10, b.h - 10) }
-    ];
-    for (const s of sides) if (Math.random() < 0.45) addPalm(s.x, s.y);
-  }
+  for (let i = 0; i < 90; i++) { const p = shoulderPoint(0); addPalm(p.x, p.y); }
 }
 
 /* ---------- sound ---------- */
@@ -218,9 +265,10 @@ const Sound = (() => {
 })();
 
 /* ---------- player ---------- */
+const startPoint = roadPoint(0);
 const player = {
-  x: 3 * STEP + ROAD / 2,
-  y: 3 * STEP + ROAD / 2,
+  x: startPoint.x,
+  y: startPoint.y,
   angle: -Math.PI / 2,
   speed: 0,
   radius: 19,
@@ -242,20 +290,18 @@ for (let i = 0; i < 34; i++) {
 }
 
 const traffic = [];
-for (let i = 0; i < 9; i++) {
-  const vertical = Math.random() < 0.5;
-  const lane = vertical ? pick([-32, 32]) : pick([-32, 32]);
-  const k = randInt(1, 4);
+for (let i = 0; i < 16; i++) {
+  const r = pick(roads);
   traffic.push({
-    vertical,
-    lane,
-    pos: rand(0, vertical ? WORLD_H : WORLD_W),
+    road: r,
+    seg: randInt(0, Math.max(0, r.pts.length - 2)),
+    t: Math.random(),
     dir: pick([1, -1]),
-    speed: rand(95, 175),
+    speed: rand(70, 140),
+    lane: pick([-1, 1]),
     kind: Math.random() < 0.3 ? 'van' : 'tuktuk',
     color: pick(['#d9534f', '#3f8f6f', '#3d6ea8', '#d9a13c']),
-    road: k * STEP + ROAD / 2,
-    honk: 0
+    x: r.pts[0].x, y: r.pts[0].y, angle: 0, honk: 0
   });
 }
 
@@ -383,7 +429,8 @@ function endShift() {
 }
 function resetGame() {
   game.money = 0; game.fares = 0; game.misses = 0; game.state = 'play';
-  player.x = 3 * STEP + ROAD / 2; player.y = 3 * STEP + ROAD / 2;
+  const sp = roadPoint(0);
+  player.x = sp.x; player.y = sp.y;
   player.angle = -Math.PI / 2; player.speed = 0;
   syncHud();
   newFare();
@@ -446,12 +493,12 @@ function updatePlayer(dt) {
   if (player.y < 14) { player.y = 14; player.speed *= -0.2; }
   if (player.y > WORLD_H - 14) { player.y = WORLD_H - 14; player.speed *= -0.2; }
 
-  // sidewalks slow you down, buildings stop you
-  const b = inBlock(player.x, player.y, 0);
-  if (b) {
-    const inner = b.inner;
-    if (pushOutRect(inner, player.radius)) bumpBack(8);
-    else player.speed *= 0.995;
+  // off the tarmac you slow down; buildings stop you
+  const nearRoad = nearestRoad(player.x, player.y, 160);
+  if (!nearRoad || nearRoad.edge > 8) player.speed *= 0.985;
+  for (const id of nearbyBuildings(player.x, player.y)) {
+    const b = buildings[id];
+    if (pushOutRect({ x: b.x, y: b.y, w: b.w, h: b.h }, player.radius)) bumpBack(8);
   }
 
   // static props
@@ -477,8 +524,8 @@ function updatePlayer(dt) {
   for (const bp of bumps) {
     if (bp.hit > 0) { bp.hit -= dt; continue; }
     const near = bp.vertical
-      ? Math.abs(player.y - bp.y) < 18 && Math.abs(player.x - bp.x) < ROAD / 2
-      : Math.abs(player.x - bp.x) < 18 && Math.abs(player.y - bp.y) < ROAD / 2;
+      ? Math.abs(player.y - bp.y) < 16 && Math.abs(player.x - bp.x) < 62
+      : Math.abs(player.x - bp.x) < 16 && Math.abs(player.y - bp.y) < 62;
     if (near && Math.abs(player.speed) > 70) {
       bp.hit = 0.7;
       player.speed *= 0.72;
@@ -527,26 +574,39 @@ function updatePeds(dt) {
 
 /* ---------- traffic ---------- */
 function updateTraffic(dt) {
-  const len = 60;
   for (const c of traffic) {
-    c.pos += c.dir * c.speed * dt;
-    const limit = c.vertical ? WORLD_H : WORLD_W;
-    if (c.pos > limit + len) c.pos = -len;
-    if (c.pos < -len) c.pos = limit + len;
+    const r = c.road;
+    const nSeg = r.pts.length - 1;
+    let a = r.pts[c.seg], b = r.pts[c.seg + 1];
+    let L = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y));
+    c.t += (c.dir * c.speed * dt) / L;
+    while (c.t > 1) {
+      c.t -= 1;
+      c.seg += 1;
+      if (c.seg >= nSeg) { c.seg = nSeg - 1; c.dir = -1; c.t = 1 - c.t; break; }
+    }
+    while (c.t < 0) {
+      c.t += 1;
+      c.seg -= 1;
+      if (c.seg < 0) { c.seg = 0; c.dir = 1; c.t = -c.t; break; }
+    }
+    a = r.pts[c.seg]; b = r.pts[c.seg + 1];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const L2 = Math.max(1, Math.hypot(dx, dy));
+    const nx = -dy / L2, ny = dx / L2;
+    const off = c.lane * r.w * 0.22;
+    c.x = a.x + dx * c.t + nx * off;
+    c.y = a.y + dy * c.t + ny * off;
+    c.angle = Math.atan2(dy, dx) + (c.dir < 0 ? Math.PI : 0);
     if (c.honk > 0) c.honk -= dt;
 
-    const x = c.vertical ? c.road + c.lane : c.pos;
-    const y = c.vertical ? c.pos : c.road + c.lane;
-    c.x = x; c.y = y;
-    c.angle = c.vertical ? (c.dir > 0 ? Math.PI / 2 : -Math.PI / 2) : (c.dir > 0 ? 0 : Math.PI);
-
-    if (game.state === 'play' && dist2(x, y, player.x, player.y) < 34 * 34) {
-      const a = Math.atan2(player.y - y, player.x - x);
-      player.x += Math.cos(a) * 3;
-      player.y += Math.sin(a) * 3;
-      if (Math.abs(player.speed) > 90) { bumpBack(9); }
+    if (game.state === 'play' && dist2(c.x, c.y, player.x, player.y) < 34 * 34) {
+      const ang = Math.atan2(player.y - c.y, player.x - c.x);
+      player.x += Math.cos(ang) * 3;
+      player.y += Math.sin(ang) * 3;
+      if (Math.abs(player.speed) > 90) bumpBack(9);
       player.speed *= 0.55;
-      if (c.honk <= 0) { c.honk = 3; }
+      if (c.honk <= 0) c.honk = 3;
     }
   }
 }
@@ -604,121 +664,90 @@ function roundRect(x, y, w, h, r) {
   ctx.closePath();
 }
 
-function drawBlock(b) {
-  const inner = b.inner;
-  // sidewalk
-  ctx.fillStyle = '#b5a892';
-  roundRect(b.x, b.y, b.w, b.h, 12); ctx.fill();
-  ctx.strokeStyle = 'rgba(60,45,32,.30)'; ctx.lineWidth = 3; ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,255,255,.10)'; ctx.lineWidth = 1.5;
-  roundRect(b.x + 7, b.y + 7, b.w - 14, b.h - 14, 9); ctx.stroke();
-
-  // drop shadow
-  ctx.fillStyle = 'rgba(20,14,10,.22)';
-  roundRect(inner.x + 7, inner.y + 9, inner.w, inner.h, 8); ctx.fill();
-
-  // wall base + roof
-  ctx.fillStyle = b.wall;
-  roundRect(inner.x, inner.y, inner.w, inner.h, 7); ctx.fill();
-  ctx.fillStyle = b.roof;
-  roundRect(inner.x + 8, inner.y + 8, inner.w - 16, inner.h - 16, 6); ctx.fill();
-  ctx.strokeStyle = 'rgba(80,55,35,.32)'; ctx.lineWidth = 2; ctx.stroke();
-
-  // rooftop rooms
-  for (const r of b.rooms) {
-    const rx = inner.x + r.x * inner.w, ry = inner.y + r.y * inner.h;
-    const rw = r.w * inner.w, rh = r.h * inner.h;
-    ctx.fillStyle = 'rgba(0,0,0,.16)';
-    roundRect(rx + 4, ry + 4, rw, rh, 3); ctx.fill();
-    ctx.fillStyle = r.c;
-    roundRect(rx, ry, rw, rh, 3); ctx.fill();
-    ctx.strokeStyle = 'rgba(70,48,30,.35)'; ctx.lineWidth = 1.5; ctx.stroke();
-  }
-
-  // water tanks
-  for (const t of b.tanks) {
-    const tx = inner.x + t.x * inner.w, ty = inner.y + t.y * inner.h;
-    ctx.fillStyle = 'rgba(0,0,0,.20)';
-    ctx.beginPath(); ctx.ellipse(tx + 3, ty + 3, t.r, t.r * 0.9, 0, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#eef2f5';
-    ctx.beginPath(); ctx.arc(tx, ty, t.r, 0, TAU); ctx.fill();
-    ctx.strokeStyle = 'rgba(40,60,80,.25)'; ctx.lineWidth = 1.6; ctx.stroke();
-    ctx.fillStyle = 'rgba(120,150,175,.35)';
-    ctx.beginPath(); ctx.arc(tx, ty, t.r * 0.42, 0, TAU); ctx.fill();
-  }
-  // satellite dishes
-  for (const d of b.dishes) {
-    const dx = inner.x + d.x * inner.w, dy = inner.y + d.y * inner.h;
-    ctx.fillStyle = '#d6dde3';
-    ctx.beginPath(); ctx.arc(dx, dy, d.r, 0, TAU); ctx.fill();
-    ctx.strokeStyle = 'rgba(60,70,85,.4)'; ctx.lineWidth = 1.4; ctx.stroke();
-    ctx.fillStyle = 'rgba(0,0,0,.28)';
-    ctx.beginPath(); ctx.arc(dx, dy, d.r * 0.32, 0, TAU); ctx.fill();
-  }
-  // laundry on the line
-  for (const l of b.laundry) {
-    const lx = inner.x + l.x * inner.w, ly = inner.y + l.y * inner.h;
-    ctx.strokeStyle = 'rgba(60,45,30,.4)'; ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + l.w * inner.w, ly); ctx.stroke();
-    for (let i = 0; i < 4; i++) {
-      ctx.fillStyle = ['#e8e2d4', '#d9534f', '#3d6ea8', '#d9a13c'][i];
-      ctx.fillRect(lx + 6 + i * (l.w * inner.w - 12) / 4, ly, 9, 13);
+function drawRoads(view) {
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const pass of [0, 1, 2]) {
+    for (const r of roads) {
+      if (r.maxx < view.x - 60 || r.minx > view.x + view.w + 60 || r.maxy < view.y - 60 || r.miny > view.y + view.h + 60) continue;
+      if (pass === 2 && (r.cls === 'tertiary' || r.cls === 'residential')) continue;
+      ctx.beginPath();
+      ctx.moveTo(r.pts[0].x, r.pts[0].y);
+      for (let i = 1; i < r.pts.length; i++) ctx.lineTo(r.pts[i].x, r.pts[i].y);
+      if (pass === 0) { ctx.strokeStyle = '#bdb096'; ctx.lineWidth = r.w + 22; }
+      else if (pass === 1) { ctx.strokeStyle = '#3b3a42'; ctx.lineWidth = r.w; }
+      else {
+        ctx.strokeStyle = 'rgba(240,232,200,.38)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([22, 26]);
+      }
+      ctx.stroke();
+      if (pass === 2) ctx.setLineDash([]);
     }
   }
-
-  // shop awning + sign on the street side
-  const aw = inner.w - 24;
-  ctx.fillStyle = b.awning;
-  roundRect(inner.x + 12, b.y + b.h - 34, aw, 16, 3); ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,.38)';
-  for (let i = 0; i < 7; i++) ctx.fillRect(inner.x + 14 + i * (aw / 7), b.y + b.h - 34, aw / 14, 16);
-  ctx.fillStyle = 'rgba(18,14,24,.62)';
-  roundRect(b.x + b.w / 2 - 30, b.y + b.h - 25, 60, 17, 5); ctx.fill();
-  ctx.fillStyle = '#ffe9b0';
-  ctx.font = '700 11px Cairo, Tahoma, sans-serif';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(b.sign, b.x + b.w / 2, b.y + b.h - 16);
-}
-function drawRoadMarks(view) {
-  ctx.strokeStyle = 'rgba(240,232,200,.42)';
-  ctx.lineWidth = 3;
-  ctx.setLineDash([26, 30]);
-  for (let k = 0; k <= COLS; k++) {
-    const x = k * STEP + ROAD / 2;
-    if (x < view.x - 40 || x > view.x + view.w + 40) continue;
-    ctx.beginPath(); ctx.moveTo(x, Math.max(0, view.y)); ctx.lineTo(x, Math.min(WORLD_H, view.y + view.h)); ctx.stroke();
-  }
-  for (let k = 0; k <= ROWS; k++) {
-    const y = k * STEP + ROAD / 2;
-    if (y < view.y - 40 || y > view.y + view.h + 40) continue;
-    ctx.beginPath(); ctx.moveTo(Math.max(0, view.x), y); ctx.lineTo(Math.min(WORLD_W, view.x + view.w), y); ctx.stroke();
-  }
-  ctx.setLineDash([]);
 }
 
-function drawStreetNames(view) {
+function drawBuildings(view) {
+  const seen = new Set();
+  const cx0 = Math.floor((view.x - 60) / B_CELL), cx1 = Math.floor((view.x + view.w + 60) / B_CELL);
+  const cy0 = Math.floor((view.y - 60) / B_CELL), cy1 = Math.floor((view.y + view.h + 60) / B_CELL);
+  for (let cx = cx0; cx <= cx1; cx++) {
+    for (let cy = cy0; cy <= cy1; cy++) {
+      const arr = bGrid.get(cx + ',' + cy);
+      if (!arr) continue;
+      for (const id of arr) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const b = buildings[id];
+        ctx.fillStyle = 'rgba(20,14,10,.20)';
+        roundRect(b.x + 6, b.y + 8, b.w, b.h, 6); ctx.fill();
+        ctx.fillStyle = b.wall;
+        roundRect(b.x, b.y, b.w, b.h, 5); ctx.fill();
+        ctx.fillStyle = b.roof;
+        roundRect(b.x + 6, b.y + 6, b.w - 12, b.h - 12, 4); ctx.fill();
+        ctx.strokeStyle = 'rgba(80,55,35,.30)'; ctx.lineWidth = 1.6; ctx.stroke();
+        for (const r of b.rooms) {
+          ctx.fillStyle = 'rgba(0,0,0,.14)';
+          roundRect(b.x + 6 + r.x * b.w + 3, b.y + 6 + r.y * b.h + 3, r.w * b.w, r.h * b.h, 3); ctx.fill();
+          ctx.fillStyle = r.c;
+          roundRect(b.x + 6 + r.x * b.w, b.y + 6 + r.y * b.h, r.w * b.w, r.h * b.h, 3); ctx.fill();
+        }
+        for (const t of b.tanks) {
+          const tx = b.x + t.x * b.w, ty = b.y + t.y * b.h;
+          ctx.fillStyle = 'rgba(0,0,0,.18)';
+          ctx.beginPath(); ctx.arc(tx + 2, ty + 2, t.r, 0, TAU); ctx.fill();
+          ctx.fillStyle = '#eef2f5';
+          ctx.beginPath(); ctx.arc(tx, ty, t.r, 0, TAU); ctx.fill();
+          ctx.strokeStyle = 'rgba(40,60,80,.22)'; ctx.lineWidth = 1.3; ctx.stroke();
+        }
+      }
+    }
+  }
+}
+
+function drawStreetLabels(view) {
   ctx.save();
-  ctx.fillStyle = 'rgba(255,246,214,.22)';
-  ctx.font = '700 19px Cairo, Tahoma, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  for (let k = 0; k <= COLS; k++) {
-    const x = k * STEP + ROAD / 2;
-    if (x < view.x - 60 || x > view.x + view.w + 60) continue;
-    const name = vNames[k];
-    if (!name) continue;
-    const y0 = Math.max(0, view.y), y1 = Math.min(WORLD_H, view.y + view.h);
-    for (let y = Math.floor(y0 / 760) * 760 + 380; y < y1 + 40; y += 760) {
-      ctx.save(); ctx.translate(x - ROAD / 2 + 20, y); ctx.rotate(Math.PI / 2); ctx.fillText(name, 0, 0); ctx.restore();
+  ctx.fillStyle = 'rgba(255,248,220,.26)';
+  ctx.font = '700 15px Cairo, Tahoma, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const r of roads) {
+    if (r.w < 23) continue;
+    if (r.maxx < view.x - 60 || r.minx > view.x + view.w + 60 || r.maxy < view.y - 60 || r.miny > view.y + view.h + 60) continue;
+    let acc = 0;
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const a = r.pts[i], b = r.pts[i + 1];
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      acc += L;
+      if (acc < 380) continue;
+      acc = 0;
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      if (!visible(mx, my, view, 40)) continue;
+      const ang = Math.atan2(b.y - a.y, b.x - a.x);
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(Math.abs(ang) > Math.PI / 2 ? ang + Math.PI : ang);
+      ctx.fillText(r.name, 0, 0);
+      ctx.restore();
     }
-  }
-  for (let k = 0; k <= ROWS; k++) {
-    const y = k * STEP + ROAD / 2;
-    if (y < view.y - 60 || y > view.y + view.h + 60) continue;
-    const name = hNames[k];
-    if (!name) continue;
-    const x0 = Math.max(0, view.x), x1 = Math.min(WORLD_W, view.x + view.w);
-    for (let x = Math.floor(x0 / 760) * 760 + 380; x < x1 + 40; x += 760) ctx.fillText(name, x, y + ROAD / 2 - 20);
   }
   ctx.restore();
 }
@@ -847,39 +876,22 @@ function drawWorld() {
   const vw = W / cam.zoom, vh = H / cam.zoom;
   const view = { x: cam.x - vw / 2, y: cam.y - vh / 2 - CAM_OFFSET_Y / cam.zoom, w: vw, h: vh + 80 };
 
-  ctx.fillStyle = '#38373f';
+  ctx.fillStyle = '#9b8d74';
   ctx.fillRect(view.x - 20, view.y - 20, view.w + 40, view.h + 40);
 
-  // asphalt speckle for texture
-  ctx.fillStyle = 'rgba(255,255,255,.025)';
-  const gx = Math.floor(view.x / 70) * 70, gy = Math.floor(view.y / 70) * 70;
-  for (let x = gx; x < view.x + view.w; x += 70) {
-    for (let y = gy; y < view.y + view.h; y += 70) {
-      ctx.fillRect(x + ((x * 7 + y * 13) % 40), y + ((x * 3 + y * 11) % 40), 3, 3);
+  // ground texture
+  ctx.fillStyle = 'rgba(110,92,64,.13)';
+  const gx = Math.floor(view.x / 90) * 90, gy = Math.floor(view.y / 90) * 90;
+  for (let x = gx; x < view.x + view.w; x += 90) {
+    for (let y = gy; y < view.y + view.h; y += 90) {
+      ctx.fillRect(x + ((x * 7 + y * 13) % 50), y + ((x * 3 + y * 11) % 50), 4, 4);
     }
   }
 
-  drawRoadMarks(view);
-  drawStreetNames(view);
+  drawRoads(view);
+  drawBuildings(view);
+  drawStreetLabels(view);
 
-  for (const bp of bumps) {
-    if (!visible(bp.x, bp.y, view, 60)) continue;
-    const w = bp.vertical ? ROAD - 26 : 20;
-    const h = bp.vertical ? 20 : ROAD - 26;
-    ctx.fillStyle = '#e0b23c';
-    roundRect(bp.x - w / 2, bp.y - h / 2, w, h, 5); ctx.fill();
-    ctx.fillStyle = 'rgba(30,26,22,.75)';
-    const n = 7;
-    for (let i = 0; i < n; i++) {
-      if (i % 2) continue;
-      if (bp.vertical) ctx.fillRect(bp.x - w / 2 + (i * w) / n, bp.y - h / 2, w / n, h);
-      else ctx.fillRect(bp.x - w / 2, bp.y - h / 2 + (i * h) / n, w, h / n);
-    }
-  }
-
-  for (const b of blocks) if (visible(b.x + b.w / 2, b.y + b.h / 2, view, 260)) drawBlock(b);
-
-  // potholes
   for (const hp of holes) {
     if (!visible(hp.x, hp.y, view, 40)) continue;
     ctx.fillStyle = '#22212a';
@@ -887,7 +899,6 @@ function drawWorld() {
     ctx.fillStyle = '#2c2b34';
     ctx.beginPath(); ctx.ellipse(hp.x, hp.y - 1, hp.r * 0.68, hp.r * 0.46, 0.4, 0, TAU); ctx.fill();
   }
-  // trash and puddles
   for (const j of junk) {
     if (!visible(j.x, j.y, view, 30)) continue;
     if (j.kind === 'water') {
@@ -902,8 +913,19 @@ function drawWorld() {
       }
     }
   }
-
-  // static props
+  for (const bp of bumps) {
+    if (!visible(bp.x, bp.y, view, 60)) continue;
+    const w = bp.vertical ? 120 : 18, h = bp.vertical ? 18 : 120;
+    ctx.fillStyle = '#e0b23c';
+    roundRect(bp.x - w / 2, bp.y - h / 2, w, h, 5); ctx.fill();
+    ctx.fillStyle = 'rgba(30,26,22,.75)';
+    const n = 7;
+    for (let i = 0; i < n; i++) {
+      if (i % 2) continue;
+      if (bp.vertical) ctx.fillRect(bp.x - w / 2 + (i * w) / n, bp.y - h / 2, w / n, h);
+      else ctx.fillRect(bp.x - w / 2, bp.y - h / 2 + (i * h) / n, w, h / n);
+    }
+  }
   for (const s of solids) {
     if (!visible(s.x, s.y, view, 70)) continue;
     if (s.type === 'cart') drawCart(s.x, s.y, s.angle);
@@ -912,23 +934,17 @@ function drawWorld() {
     else if (s.type === 'tuktuk') drawTuktuk(s.x, s.y, s.angle, s.color, '#f0c04a');
     else drawPalm(s.x, s.y);
   }
-
   for (const p of peds) if (visible(p.x, p.y, view, 40)) drawPed(p);
-
   for (const c of traffic) {
     if (!visible(c.x, c.y, view, 90)) continue;
     if (c.kind === 'van') drawVan(c.x, c.y, c.angle, c.color);
     else drawTuktuk(c.x, c.y, c.angle, c.color, '#f0c04a');
   }
-
-  // markers under the player
   if (game.pickup) drawPickupMarker(game.pickup);
   if (game.dest) drawDestMarker(game.dest);
 
-  // player
   drawTuktuk(player.x, player.y, player.angle, player.hitFlash > 0 ? '#ff7a6b' : '#2f6fb0', '#f0c04a');
 
-  // dust when fast
   if (Math.abs(player.speed) > 200) {
     ctx.fillStyle = 'rgba(200,190,170,.18)';
     for (let i = 0; i < 3; i++) {
@@ -1044,16 +1060,9 @@ function render() {
 }
 
 function currentStreet() {
-  const kx = Math.round((player.x - ROAD / 2) / STEP);
-  const ky = Math.round((player.y - ROAD / 2) / STEP);
-  const dx = Math.abs(player.x - (kx * STEP + ROAD / 2));
-  const dy = Math.abs(player.y - (ky * STEP + ROAD / 2));
-  const onV = dx < ROAD / 2 + 6 && kx >= 0 && kx <= COLS;
-  const onH = dy < ROAD / 2 + 6 && ky >= 0 && ky <= ROWS;
-  if (onV && onH) return dx <= dy ? (vNames[kx] || '') : (hNames[ky] || '');
-  if (onV) return vNames[kx] || '';
-  if (onH) return hNames[ky] || '';
-  return '';
+  const nr = nearestRoad(player.x, player.y, 120);
+  if (!nr || nr.edge > 9) return '';
+  return nr.seg.name;
 }
 
 /* ---------- input ---------- */

@@ -129,3 +129,6 @@ h2{font-size:24px;font-weight:900;margin-bottom:10px}
   #horn{left:calc(50% - 320px)}
   #pause{right:calc(50% - 320px)}
 }
+
+.credit{margin-top:14px;font-size:10.5px;line-height:1.5;opacity:.45}
+.credit a{color:inherit;text-decoration:underline}
