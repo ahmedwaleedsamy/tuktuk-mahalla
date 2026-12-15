@@ -284,10 +284,15 @@ const Sound = (() => {
 
 /* ---------- player ---------- */
 const startPoint = roadPoint(0);
+function roadAngleAt(p) {
+  const r = p.road || roads[0];
+  const a = r.pts[0], b = r.pts[r.pts.length - 1];
+  return Math.atan2(b.y - a.y, b.x - a.x);
+}
 const player = {
   x: startPoint.x,
   y: startPoint.y,
-  angle: -Math.PI / 2,
+  angle: roadAngleAt(startPoint),
   speed: 0,
   radius: 3.6,
   hitFlash: 0,
@@ -450,7 +455,8 @@ function resetGame() {
   game.money = 0; game.fares = 0; game.misses = 0; game.state = 'play';
   const sp = roadPoint(0);
   player.x = sp.x; player.y = sp.y;
-  player.angle = -Math.PI / 2; player.speed = 0;
+  player.angle = roadAngleAt(sp); player.speed = 0;
+  cam3.init = false;
   syncHud();
   newFare();
   el.start.classList.add('hidden');
@@ -917,24 +923,30 @@ function insideBuilding(x, y) {
 }
 
 function setupCam() {
-  let back = 38;
   const height = 26;
-  let tx = player.x - Math.cos(player.angle) * back;
-  let ty = player.y - Math.sin(player.angle) * back;
-  for (let k = 1; k > 0.2; k -= 0.15) {
-    const cx = player.x - Math.cos(player.angle) * back * k;
-    const cy = player.y - Math.sin(player.angle) * back * k;
-    if (!insideBuilding(cx, cy)) { tx = cx; ty = cy; break; }
-    tx = cx; ty = cy;
+  const want = 38;
+  let back = want;
+  // pull the camera in until the whole player->camera line is clear of buildings
+  for (let k = 1; k >= 0.2; k -= 0.1) {
+    let clear = true;
+    for (let t = 0.15; t <= 1.001; t += 0.17) {
+      const cx = player.x - Math.cos(player.angle) * want * k * t;
+      const cy = player.y - Math.sin(player.angle) * want * k * t;
+      if (insideBuilding(cx, cy)) { clear = false; break; }
+    }
+    if (clear) { back = want * k; break; }
+    back = want * 0.2;
   }
+  const tx = player.x - Math.cos(player.angle) * back;
+  const ty = player.y - Math.sin(player.angle) * back;
   if (!cam3.init) { cam3.x = tx; cam3.y = ty; cam3.yaw = player.angle; cam3.init = true; }
-  const k = 1 - Math.pow(0.0000015, lastDt);
-  cam3.x += (tx - cam3.x) * k;
-  cam3.y += (ty - cam3.y) * k;
+  const k2 = 1 - Math.pow(0.0000015, lastDt);
+  cam3.x += (tx - cam3.x) * k2;
+  cam3.y += (ty - cam3.y) * k2;
   let dy = player.angle - cam3.yaw;
   while (dy > Math.PI) dy -= TAU;
   while (dy < -Math.PI) dy += TAU;
-  cam3.yaw += dy * k;
+  cam3.yaw += dy * k2;
   cam3.z = height;
   cam3.focal = W * 1.05;
   cam3.horizon = H * 0.46;
@@ -1126,12 +1138,12 @@ function drawActors3D() {
   }
   for (const c of traffic) {
     const d = Math.hypot(c.x - cam3.x, c.y - cam3.y);
-    if (d < 600) items.push({ d, kind: 'car', x: c.x, y: c.y, h: 8, w: 14, c: c.color });
+    if (d < 600) items.push({ d, kind: 'car', x: c.x, y: c.y, h: 5.5, w: 10, c: c.color });
   }
   for (const s of solids) {
     if (s.type === 'palm') continue;
     const d = Math.hypot(s.x - cam3.x, s.y - cam3.y);
-    if (d < 320) items.push({ d, kind: 'car', x: s.x, y: s.y, h: s.type === 'van' ? 9 : 6, w: s.w, c: s.color || '#b98a4a' });
+    if (d < 320) items.push({ d, kind: 'car', x: s.x, y: s.y, h: s.type === 'van' ? 6 : 4, w: s.w * 0.7, c: s.color || '#b98a4a' });
   }
   items.sort((a, b) => b.d - a.d);
   for (const it of items) drawActor3D(it.x, it.y, it.h, it.w, it.c, it.kind);
