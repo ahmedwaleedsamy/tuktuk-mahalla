@@ -14,7 +14,8 @@ const SET_DEFAULTS = {
   tod: 'dusk', sound: true, labels: true,
   topSpeed: 45, steering: 1.0, difficulty: 'easy', mode: 'fare',
   musicVol: 0.55, musicOn: true,
-  quality: 'high', plTrack: 0, plShuffle: false
+  quality: 'high', plTrack: 0, plShuffle: false,
+  assist: false
 };
 /* Settings key bumped to v2 (Phase 7: quality + playlist prefs added).
    Old v1 saves migrate in: read v1 if v2 is absent, then save as v2. */
@@ -34,6 +35,7 @@ if (_migrated) saveSET();
 if (SET.quality !== 'low' && SET.quality !== 'high') SET.quality = 'high';
 if (typeof SET.plTrack !== 'number' || !isFinite(SET.plTrack)) SET.plTrack = 0;
 SET.plShuffle = !!SET.plShuffle;
+SET.assist = !!SET.assist;
 
 /* Difficulty presets (Phase 2). Easy bundles the gentler values; normal is
    the pre-Phase-2 behaviour; hard is tighter + faster. SET.topSpeed stays the
@@ -1474,7 +1476,7 @@ function updatePlayer(dt) {
 
   // lane-keeping help only when the driver is not steering: any assist while a
   // turn button is held makes the wheel feel like it is fighting back
-  if (!turn && nr && onRoad && Math.abs(player.speed) > 1) {
+  if (SET.assist && !turn && nr && onRoad && Math.abs(player.speed) > 1) {
     const segAng = Math.atan2(nr.seg.x2 - nr.seg.x1, nr.seg.z2 - nr.seg.z1);
     let d = player.ang - segAng;
     while (d > Math.PI) d -= TAU;
@@ -1482,7 +1484,7 @@ function updatePlayer(dt) {
     if (Math.abs(Math.cos(d)) > D.assistCos) player.ang -= d * Math.min(1, D.assistRate * dt);
   }
 
-  if (!turn && nr && !onRoad && Math.abs(player.speed) > 1) {
+  if (SET.assist && !turn && nr && !onRoad && Math.abs(player.speed) > 1) {
     const wantAng = Math.atan2(nr.cx - player.x, nr.cz - player.z);
     let dd = wantAng - player.ang;
     while (dd > Math.PI) dd -= TAU;
@@ -1991,7 +1993,7 @@ $('horn').addEventListener('pointerdown', (e) => { e.preventDefault(); horn(); }
 
 /* ------------------------------------------------------------------ dashboard */
 (function dashboard() {
-  const ids = ['camHeight', 'camDist', 'camFov', 'traffic', 'pedCount', 'peds', 'tod', 'sound', 'labels', 'topSpeed', 'steering', 'musicVol', 'musicOn', 'quality'];
+  const ids = ['camHeight', 'camDist', 'camFov', 'traffic', 'pedCount', 'peds', 'tod', 'sound', 'labels', 'topSpeed', 'steering', 'musicVol', 'musicOn', 'quality', 'assist'];
   function paintDiff() {
     document.querySelectorAll('[data-diff]').forEach((b) => b.classList.toggle('on', b.dataset.diff === SET.difficulty));
   }
