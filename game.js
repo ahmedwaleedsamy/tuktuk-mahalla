@@ -191,7 +191,7 @@ function nearbyBuildings(x, y) {
       let ok = true;
       for (const c of corners) {
         const nr = nearestRoad(c[0], c[1], 160);
-        if (!nr || nr.edge < 11) { ok = false; break; }
+        if (!nr || nr.edge < 17) { ok = false; break; }
       }
       if (!ok) continue;
       const b = {
@@ -212,7 +212,7 @@ function nearbyBuildings(x, y) {
       const cx = gx + rand(-12, 12), cy = gy + rand(-12, 12);
       const w = rand(26, 46), h = rand(26, 46);
       const nr = nearestRoad(cx, cy, 120);
-      if (!nr || nr.edge < 7) continue;
+      if (!nr || nr.edge < 15) continue;
       let clash = false;
       for (const id of nearbyBuildings(cx, cy)) {
         const o = buildings[id];
