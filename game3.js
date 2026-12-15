@@ -997,7 +997,9 @@ function updatePlayer(dt) {
   const near = bNear(player.x, player.z, 8);
   for (const o of near) obbPush(o);
 
-  if (nr && onRoad && Math.abs(player.speed) > 1) {
+  // lane-keeping help only when the driver is not steering: any assist while a
+  // turn button is held makes the wheel feel like it is fighting back
+  if (!turn && nr && onRoad && Math.abs(player.speed) > 1) {
     const segAng = Math.atan2(nr.seg.x2 - nr.seg.x1, nr.seg.z2 - nr.seg.z1);
     let d = player.ang - segAng;
     while (d > Math.PI) d -= TAU;
@@ -1005,7 +1007,7 @@ function updatePlayer(dt) {
     if (Math.abs(Math.cos(d)) > 0.55) player.ang -= d * Math.min(1, 1.1 * dt);
   }
 
-  if (nr && !onRoad && Math.abs(player.speed) > 1) {
+  if (!turn && nr && !onRoad && Math.abs(player.speed) > 1) {
     const wantAng = Math.atan2(nr.cx - player.x, nr.cz - player.z);
     let dd = wantAng - player.ang;
     while (dd > Math.PI) dd -= TAU;
