@@ -332,7 +332,7 @@ for (let i = 0; i < 110; i++) {
 }
 
 const traffic = [];
-for (let i = 0; i < 80; i++) {
+for (let i = 0; i < 150; i++) {
   const r = pick(roads);
   traffic.push({
     road: r,
@@ -613,6 +613,24 @@ function updatePeds(dt) {
     if (d < 12) {
       const q = roadPoint(0);
       p.tx = q.x; p.ty = q.y;
+    } else if (game.state === 'play' && dist2(p.x, p.y, player.x, player.y) < 190 * 190) {
+      // people step across the street right in front of him
+      const nr = nearestRoad(p.x, p.y, 60);
+      if (nr && nr.edge < 12 && Math.random() < 0.06) {
+        const sg = nr.seg;
+        const ang = Math.atan2(sg.y2 - sg.y1, sg.x2 - sg.x1);
+        const side = Math.random() < 0.5 ? 1 : -1;
+        const dd = 20 + Math.random() * 16;
+        p.tx = p.x + Math.cos(ang + Math.PI / 2) * dd * side;
+        p.ty = p.y + Math.sin(ang + Math.PI / 2) * dd * side;
+        p.run = 2.4;
+      }
+      const sp2 = (p.run > 0 ? 128 : p.speed);
+      if (p.run > 0) p.run -= dt;
+      p.x += (dx / d) * sp2 * dt;
+      p.y += (dy / d) * sp2 * dt;
+      p.angle = Math.atan2(dy, dx);
+      p.phase += dt * (p.run > 0 ? 16 : 7);
     } else {
       const sp = (p.run > 0 ? 128 : p.speed);
       if (p.run > 0) p.run -= dt;
@@ -1133,7 +1151,7 @@ function drawBuilding3D(b) {
       const bx = pb[j].x - pb[i].x, by = pb[j].y - pb[i].y;
       const wx = pt[i].x - pb[i].x, wy = pt[i].y - pb[i].y;
       for (let u = 0.1; u < 0.9; u += 0.18) {
-        for (let v = 0.14; v < 0.82; v += 0.24) {
+        for (let v = 0.30; v < 0.82; v += 0.22) {
           const ax = pb[i].x + bx * u + wx * v;
           const ay = pb[i].y + by * u + wy * v;
           ctx.fillStyle = ((Math.round(u * 10) + Math.round(v * 10)) % 3 === 0) ? 'rgba(255,206,130,.55)' : 'rgba(26,30,44,.45)';
@@ -1144,6 +1162,27 @@ function drawBuilding3D(b) {
           ctx.lineTo(ax + wx * 0.1, ay + wy * 0.1);
           ctx.closePath(); ctx.fill();
         }
+      }
+      // ground-floor shops, awnings and balconies
+      const at = (u, v) => ({ x: pb[i].x + bx * u + wx * v, y: pb[i].y + by * u + wy * v });
+      const quad = (u0, v0, u1, v1, fill) => {
+        const a1 = at(u0, v0), a2 = at(u1, v0), a3 = at(u1, v1), a4 = at(u0, v1);
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.moveTo(a1.x, a1.y); ctx.lineTo(a2.x, a2.y); ctx.lineTo(a3.x, a3.y); ctx.lineTo(a4.x, a4.y);
+        ctx.closePath(); ctx.fill();
+      };
+      const sid = Math.abs((b.x * 7 + b.y * 13) | 0);
+      const shopCols = ['#2f5f4a', '#7a3f3a', '#3c4f7a', '#8a6a33', '#4a4a52', '#5c3f5e'];
+      quad(0.03, 0.01, 0.97, 0.19, shopCols[sid % shopCols.length]);
+      quad(0.06, 0.04, 0.29, 0.18, 'rgba(10,12,18,.74)');
+      quad(0.36, 0.04, 0.63, 0.18, 'rgba(10,12,18,.52)');
+      quad(0.70, 0.04, 0.94, 0.18, 'rgba(10,12,18,.66)');
+      quad(0.03, 0.19, 0.97, 0.235, sid % 2 ? '#c9603f' : '#2f6f8f');
+      quad(0.03, 0.235, 0.97, 0.255, 'rgba(0,0,0,.28)');
+      for (let vv = 0.36; vv < 0.82; vv += 0.22) {
+        quad(0.06, vv, 0.94, vv + 0.024, 'rgba(0,0,0,.32)');
+        quad(0.06, vv + 0.024, 0.94, vv + 0.036, 'rgba(255,255,255,.10)');
       }
     }
   }
@@ -1250,41 +1289,56 @@ function drawMarker3D(target, color) {
 
 function drawPlayerSprite() {
   const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-  const w = Math.min(W * 0.30, 140), h = w * 0.72;
-  const x = W / 2, y = H - 150;
+  const w = Math.min(W * 0.26, 124), h = w * 0.95;
+  const x = W / 2, y = H - 148;
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(turn * 0.06);
+  ctx.rotate(turn * 0.05);
   // ground shadow
-  ctx.fillStyle = 'rgba(0,0,0,.38)';
-  ctx.beginPath(); ctx.ellipse(0, 4, w * 0.46, h * 0.10, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,.40)';
+  ctx.beginPath(); ctx.ellipse(0, 2, w * 0.50, h * 0.09, 0, 0, TAU); ctx.fill();
   // rear wheels
   ctx.fillStyle = '#141419';
-  roundRect(-w * 0.50, -h * 0.34, w * 0.15, h * 0.30, 4); ctx.fill();
-  roundRect(w * 0.35, -h * 0.34, w * 0.15, h * 0.30, 4); ctx.fill();
-  // body
-  const bg = ctx.createLinearGradient(0, -h * 0.9, 0, 0);
-  bg.addColorStop(0, '#3d84c9');
-  bg.addColorStop(1, '#255a92');
+  roundRect(-w * 0.50, -h * 0.30, w * 0.16, h * 0.30, 5); ctx.fill();
+  roundRect(w * 0.34, -h * 0.30, w * 0.16, h * 0.30, 5); ctx.fill();
+  // lower body (blue)
+  const bg = ctx.createLinearGradient(0, -h * 0.95, 0, 0);
+  bg.addColorStop(0, '#4a92d6');
+  bg.addColorStop(1, '#1f4f83');
   ctx.fillStyle = bg;
-  roundRect(-w * 0.44, -h * 0.78, w * 0.88, h * 0.74, h * 0.10); ctx.fill();
-  // canopy roof
-  ctx.fillStyle = '#f0c04a';
-  roundRect(-w * 0.40, -h * 1.12, w * 0.80, h * 0.34, h * 0.10); ctx.fill();
-  ctx.fillStyle = 'rgba(0,0,0,.18)';
-  roundRect(-w * 0.40, -h * 0.80, w * 0.80, h * 0.06, 2); ctx.fill();
-  // rear opening with curtain and passenger silhouette
-  ctx.fillStyle = 'rgba(22,26,34,.85)';
-  roundRect(-w * 0.30, -h * 0.70, w * 0.60, h * 0.44, h * 0.06); ctx.fill();
-  ctx.fillStyle = 'rgba(220,215,200,.35)';
-  roundRect(-w * 0.28, -h * 0.68, w * 0.56, h * 0.10, 3); ctx.fill();
+  roundRect(-w * 0.42, -h * 0.86, w * 0.84, h * 0.86, h * 0.08); ctx.fill();
+  // yellow canopy sides + roof
+  ctx.fillStyle = '#efbe45';
+  roundRect(-w * 0.46, -h * 1.08, w * 0.92, h * 0.30, h * 0.10); ctx.fill();
+  roundRect(-w * 0.46, -h * 0.92, w * 0.10, h * 0.60, 4); ctx.fill();
+  roundRect(w * 0.36, -h * 0.92, w * 0.10, h * 0.60, 4); ctx.fill();
+  // roof lip shadow
+  ctx.fillStyle = 'rgba(0,0,0,.20)';
+  roundRect(-w * 0.46, -h * 0.82, w * 0.92, h * 0.05, 2); ctx.fill();
+  // rear canvas opening
+  ctx.fillStyle = 'rgba(20,24,32,.88)';
+  roundRect(-w * 0.33, -h * 0.78, w * 0.66, h * 0.50, h * 0.05); ctx.fill();
+  // passenger silhouette inside
+  ctx.fillStyle = 'rgba(210,205,190,.28)';
+  ctx.beginPath(); ctx.arc(w * 0.02, -h * 0.60, w * 0.09, 0, TAU); ctx.fill();
+  roundRect(-w * 0.10, -h * 0.53, w * 0.24, h * 0.18, 5); ctx.fill();
+  // rolled-up curtain along the top of the opening
+  ctx.fillStyle = 'rgba(228,222,205,.40)';
+  roundRect(-w * 0.31, -h * 0.77, w * 0.62, h * 0.09, 3); ctx.fill();
   // tail lights
   ctx.fillStyle = '#ff5a4a';
-  roundRect(-w * 0.42, -h * 0.30, w * 0.10, h * 0.08, 2); ctx.fill();
-  roundRect(w * 0.32, -h * 0.30, w * 0.10, h * 0.08, 2); ctx.fill();
-  // bumper
+  roundRect(-w * 0.38, -h * 0.34, w * 0.09, h * 0.07, 2); ctx.fill();
+  roundRect(w * 0.29, -h * 0.34, w * 0.09, h * 0.07, 2); ctx.fill();
+  // plate + bumper
+  ctx.fillStyle = '#e8e4d6';
+  roundRect(-w * 0.14, -h * 0.22, w * 0.28, h * 0.07, 2); ctx.fill();
   ctx.fillStyle = '#1d1d24';
-  roundRect(-w * 0.44, -h * 0.12, w * 0.88, h * 0.10, 3); ctx.fill();
+  roundRect(-w * 0.44, -h * 0.12, w * 0.88, h * 0.09, 3); ctx.fill();
+  // exhaust wobble
+  if (Math.abs(player.speed) > 6) {
+    ctx.fillStyle = 'rgba(200,200,200,.12)';
+    ctx.beginPath(); ctx.arc(-w * 0.30, -h * 0.05, w * 0.06 + (game.t * 20 % 8), 0, TAU); ctx.fill();
+  }
   ctx.restore();
 }
 
