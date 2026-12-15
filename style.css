@@ -163,3 +163,29 @@ h2{font-size:24px;font-weight:900;margin-bottom:10px}
   border:1px solid rgba(255,212,121,.5);border-radius:99px;padding:2px 8px;white-space:nowrap;
 }
 .sv{font-size:12px;font-weight:700;color:#f0c04a;min-width:38px;text-align:left}
+
+/* ---------- minimap ---------- */
+#minimap-wrap{
+  position:absolute;left:10px;top:calc(150px + env(safe-area-inset-top));
+  z-index:6;pointer-events:none;
+  width:116px;height:116px;border-radius:50%;
+  border:2px solid rgba(255,255,255,.22);
+  box-shadow:0 6px 18px rgba(0,0,0,.45);
+  background:rgba(12,10,16,.7);overflow:hidden;
+}
+#minimap{width:116px;height:116px;display:block}
+#mmlabel{
+  position:absolute;left:50%;bottom:4px;transform:translateX(-50%);
+  font-size:9px;font-weight:700;color:#ffe9b0;opacity:.7;letter-spacing:.5px;
+}
+@media (min-height:720px){ #minimap-wrap{width:132px;height:132px} #minimap{width:132px;height:132px} }
+
+/* ---------- music row ---------- */
+.filebtn{
+  position:relative;overflow:hidden;display:inline-block;
+  background:#2a2434;color:#f5efe4;border:1px solid rgba(255,255,255,.2);
+  border-radius:10px;padding:6px 12px;font-size:13px;font-weight:700;
+}
+.filebtn input{position:absolute;inset:0;opacity:0;font-size:0;cursor:pointer}
+.mname{font-size:12px;font-weight:700;color:#f0c04a;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ghost.mini{width:auto;margin:0;padding:5px 12px;font-size:12px;border-radius:10px}

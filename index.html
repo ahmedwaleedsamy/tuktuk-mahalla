@@ -35,6 +35,11 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
 
 <div id="arrow"><span id="arrowt"></span></div>
 
+<div id="minimap-wrap">
+  <canvas id="minimap"></canvas>
+  <div id="mmlabel">الخريطة</div>
+</div>
+
 <button id="horn" class="round-btn" aria-label="كلاكس">بوق</button>
 <button id="pause" class="round-btn small" aria-label="وقف">II</button>
 
@@ -73,6 +78,11 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
     <div class="srow"><span>أسماء الشوارع</span><input type="checkbox" id="s-labels"></div>
     <div class="srow"><span>أقصى سرعة (كم/س)</span><input type="range" id="s-topSpeed" min="30" max="90" step="5"><b class="sv"></b></div>
     <div class="srow"><span>خفة الدركسيون</span><input type="range" id="s-steering" min="0.6" max="2" step="0.05"><b class="sv"></b></div>
+    <div class="srow"><span>موسيقى اللعبة</span><label class="filebtn">اختار ملف<input type="file" id="s-musicfile" accept="audio/*"></label></div>
+    <div class="srow"><span>اسم التراك</span><b id="s-musicname" class="mname">مفيش تراك</b></div>
+    <div class="srow"><span>مستوى الموسيقى</span><input type="range" id="s-musicVol" min="0" max="1" step="0.05"><b class="sv"></b></div>
+    <div class="srow"><span>الموسيقى شغالة</span><input type="checkbox" id="s-musicOn"></div>
+    <div class="srow"><span>امسح التراك</span><button id="s-musicclear" class="ghost mini">مسح</button></div>
     <div class="sbtns">
       <button id="s-reset" class="ghost">رجّع الافتراضي</button>
       <button id="s-close" class="big">تمام</button>

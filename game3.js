@@ -12,7 +12,8 @@ const SET_DEFAULTS = {
   camHeight: 4.2, camDist: 9.4, camFov: 71,
   traffic: 10, pedCount: 20, peds: true,
   tod: 'dusk', sound: true, labels: true,
-  topSpeed: 55, steering: 1.0
+  topSpeed: 55, steering: 1.0,
+  musicVol: 0.55, musicOn: true
 };
 const SET_KEY = 'tuktuk3.set.v1';
 let SET = Object.assign({}, SET_DEFAULTS);
@@ -1196,7 +1197,7 @@ $('horn').addEventListener('pointerdown', (e) => { e.preventDefault(); horn(); }
 
 /* ------------------------------------------------------------------ dashboard */
 (function dashboard() {
-  const ids = ['camHeight', 'camDist', 'camFov', 'traffic', 'pedCount', 'peds', 'tod', 'sound', 'labels', 'topSpeed', 'steering'];
+  const ids = ['camHeight', 'camDist', 'camFov', 'traffic', 'pedCount', 'peds', 'tod', 'sound', 'labels', 'topSpeed', 'steering', 'musicVol', 'musicOn'];
   function paint() {
     for (const k of ids) {
       const el = $('s-' + k);
@@ -1223,8 +1224,8 @@ $('horn').addEventListener('pointerdown', (e) => { e.preventDefault(); horn(); }
     el.addEventListener('change', () => { paint(); });
   }
   $('s-reset').addEventListener('click', () => { SET = Object.assign({}, SET_DEFAULTS); saveSET(); applyTod(); paint(); camera.fov = SET.camFov; camera.updateProjectionMatrix(); });
-  $('s-close').addEventListener('click', () => $('settings').classList.add('hidden'));
-  $('gear').addEventListener('click', () => { paint(); $('settings').classList.remove('hidden'); });
+  $('s-close').addEventListener('click', () => { $('settings').classList.add('hidden'); $('gear').style.display = ''; });
+  $('gear').addEventListener('click', () => { paint(); $('settings').classList.remove('hidden'); $('gear').style.display = 'none'; });
   paint();
 })();
 
@@ -1240,6 +1241,7 @@ function startGame() {
   camInit = false;
   newFare();
   ensureAudio();
+  applyMusic();
   if (actx && actx.state === 'suspended') actx.resume();
 }
 function pauseGame() {
@@ -1269,6 +1271,8 @@ function frame(now) {
   updateCamera(dt);
   updateLabels();
   updateHUD(dt);
+  ensureRoute(now);
+  drawMinimap(now);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -1290,4 +1294,347 @@ if (location.hash.indexOf('dev') >= 0) {
   window.__start = startGame;
   window.__nearestRoad = nearestRoad;
   window.__tuktuk = tuktuk;
+}
+
+/* ------------------------------------------------------------------ route + minimap */
+const NAV_CELL = 12, NAV_X0 = -1400, NAV_Z0 = -1400;
+const NAV_W = Math.ceil(2800 / NAV_CELL), NAV_H = NAV_W;
+const navWalk = new Uint8Array(NAV_W * NAV_H);
+(function buildNav() {
+  for (const s of segs) {
+    const r = s.w / 2 + 3.5;
+    const i0 = Math.max(0, Math.floor((Math.min(s.x1, s.x2) - r - NAV_X0) / NAV_CELL));
+    const i1 = Math.min(NAV_W - 1, Math.floor((Math.max(s.x1, s.x2) + r - NAV_X0) / NAV_CELL));
+    const j0 = Math.max(0, Math.floor((Math.min(s.z1, s.z2) - r - NAV_Z0) / NAV_CELL));
+    const j1 = Math.min(NAV_H - 1, Math.floor((Math.max(s.z1, s.z2) + r - NAV_Z0) / NAV_CELL));
+    for (let i = i0; i <= i1; i++) {
+      for (let j = j0; j <= j1; j++) {
+        const idx = j * NAV_W + i;
+        if (navWalk[idx]) continue;
+        const cx = NAV_X0 + (i + 0.5) * NAV_CELL, cz = NAV_Z0 + (j + 0.5) * NAV_CELL;
+        if (segDist(cx, cz, s).d <= r) navWalk[idx] = 1;
+      }
+    }
+  }
+})();
+
+const navG = new Float32Array(NAV_W * NAV_H);
+const navFrom = new Int32Array(NAV_W * NAV_H);
+const navSeen = new Int32Array(NAV_W * NAV_H);
+let navStamp = 0;
+const heapF = [], heapI = [];
+function heapPush(f, i) {
+  heapF.push(f); heapI.push(i);
+  let k = heapF.length - 1;
+  while (k > 0) {
+    const p = (k - 1) >> 1;
+    if (heapF[p] <= heapF[k]) break;
+    const tf = heapF[p], ti = heapI[p];
+    heapF[p] = heapF[k]; heapI[p] = heapI[k];
+    heapF[k] = tf; heapI[k] = ti;
+    k = p;
+  }
+}
+function heapPop() {
+  const top = heapI[0];
+  const lf = heapF.pop(), li = heapI.pop();
+  if (heapF.length) {
+    heapF[0] = lf; heapI[0] = li;
+    let k = 0;
+    for (;;) {
+      const l = k * 2 + 1, r = l + 1;
+      let m = k;
+      if (l < heapF.length && heapF[l] < heapF[m]) m = l;
+      if (r < heapF.length && heapF[r] < heapF[m]) m = r;
+      if (m === k) break;
+      const tf = heapF[m], ti = heapI[m];
+      heapF[m] = heapF[k]; heapI[m] = heapI[k];
+      heapF[k] = tf; heapI[k] = ti;
+      k = m;
+    }
+  }
+  return top;
+}
+function cellAt(x, z) {
+  const i = Math.floor((x - NAV_X0) / NAV_CELL), j = Math.floor((z - NAV_Z0) / NAV_CELL);
+  if (i < 0 || j < 0 || i >= NAV_W || j >= NAV_H) return -1;
+  return j * NAV_W + i;
+}
+function walkableNear(idx) {
+  if (idx < 0) return -1;
+  if (navWalk[idx]) return idx;
+  const ci = idx % NAV_W, cj = (idx / NAV_W) | 0;
+  for (let r = 1; r <= 8; r++) {
+    for (let di = -r; di <= r; di++) {
+      for (let dj = -r; dj <= r; dj++) {
+        if (Math.abs(di) !== r && Math.abs(dj) !== r) continue;
+        const i = ci + di, j = cj + dj;
+        if (i < 0 || j < 0 || i >= NAV_W || j >= NAV_H) continue;
+        const k = j * NAV_W + i;
+        if (navWalk[k]) return k;
+      }
+    }
+  }
+  return -1;
+}
+function findPath(sx, sz, tx, tz) {
+  const s0 = walkableNear(cellAt(sx, sz));
+  const t0 = walkableNear(cellAt(tx, tz));
+  if (s0 < 0 || t0 < 0) return [];
+  navStamp++;
+  heapF.length = 0; heapI.length = 0;
+  const ti = t0 % NAV_W, tj = (t0 / NAV_W) | 0;
+  const h = (idx) => {
+    const i = idx % NAV_W, j = (idx / NAV_W) | 0;
+    const dx = Math.abs(i - ti), dz = Math.abs(j - tj);
+    return (dx + dz) + (Math.SQRT2 - 2) * Math.min(dx, dz);
+  };
+  navG[s0] = 0; navFrom[s0] = -1; navSeen[s0] = navStamp;
+  heapPush(h(s0), s0);
+  let pops = 0, found = false;
+  while (heapF.length && pops < 26000) {
+    const cur = heapPop(); pops++;
+    if (cur === t0) { found = true; break; }
+    const ci = cur % NAV_W, cj = (cur / NAV_W) | 0;
+    const g0 = navG[cur];
+    for (let di = -1; di <= 1; di++) {
+      for (let dj = -1; dj <= 1; dj++) {
+        if (!di && !dj) continue;
+        const i = ci + di, j = cj + dj;
+        if (i < 0 || j < 0 || i >= NAV_W || j >= NAV_H) continue;
+        const k = j * NAV_W + i;
+        if (!navWalk[k]) continue;
+        if (di && dj && (!navWalk[cj * NAV_W + i] || !navWalk[j * NAV_W + ci])) continue;
+        const step = (di && dj) ? Math.SQRT2 : 1;
+        const ng = g0 + step;
+        if (navSeen[k] === navStamp && navG[k] <= ng) continue;
+        navSeen[k] = navStamp; navG[k] = ng; navFrom[k] = cur;
+        heapPush(ng + h(k), k);
+      }
+    }
+  }
+  if (!found) return [];
+  const out = [];
+  let cur = t0;
+  while (cur >= 0) {
+    out.push({ x: NAV_X0 + ((cur % NAV_W) + 0.5) * NAV_CELL, z: NAV_Z0 + (((cur / NAV_W) | 0) + 0.5) * NAV_CELL });
+    cur = navFrom[cur];
+    if (out.length > 900) break;
+  }
+  out.reverse();
+  out.unshift({ x: sx, z: sz });
+  out.push({ x: tx, z: tz });
+  return out;
+}
+
+let routePts = [], routeKey = '', routeAt = 0, routeStart = null;
+function ensureRoute(now) {
+  const key = game.state + ':' + Math.round(game.tx) + ',' + Math.round(game.tz);
+  const moved = routeStart ? Math.hypot(player.x - routeStart.x, player.z - routeStart.z) : 1e9;
+  if (key === routeKey && moved < 40 && now - routeAt < 9000) return;
+  if (now - routeAt < 900) return;
+  routeKey = key; routeAt = now;
+  routeStart = { x: player.x, z: player.z };
+  routePts = findPath(player.x, player.z, game.tx, game.tz);
+}
+
+const mmCanvas = $('minimap');
+const mctx = mmCanvas.getContext('2d');
+let mmSize = 126, mmDpr = 1;
+function sizeMinimap() {
+  const r = mmCanvas.getBoundingClientRect();
+  mmDpr = Math.min(window.devicePixelRatio || 1, 2);
+  mmSize = Math.max(90, Math.round(r.width || 126));
+  mmCanvas.width = Math.round(mmSize * mmDpr);
+  mmCanvas.height = Math.round(mmSize * mmDpr);
+}
+let mmTick = 0;
+function drawMinimap(now) {
+  if (!mmSize) return;
+  const half = mmSize / 2;
+  const range = 190;
+  const K = half / range;
+  const t = now / 1000;
+  mctx.setTransform(mmDpr, 0, 0, mmDpr, 0, 0);
+  mctx.clearRect(0, 0, mmSize, mmSize);
+  mctx.save();
+  mctx.beginPath();
+  mctx.arc(half, half, half - 1, 0, TAU);
+  mctx.clip();
+  mctx.fillStyle = '#171420';
+  mctx.fillRect(0, 0, mmSize, mmSize);
+  mctx.translate(half, half);
+  mctx.rotate(player.ang + Math.PI);
+  mctx.scale(K, K);
+  mctx.translate(-player.x, -player.z);
+  mctx.lineCap = 'round';
+  mctx.lineJoin = 'round';
+  const lim = range * 1.7;
+  for (const L of LINES) {
+    let started = false;
+    mctx.beginPath();
+    for (let i = 0; i < L.pts.length; i++) {
+      const p = L.pts[i];
+      if (Math.abs(p.x - player.x) > lim || Math.abs(p.z - player.z) > lim) { started = false; continue; }
+      if (!started) { mctx.moveTo(p.x, p.z); started = true; }
+      else mctx.lineTo(p.x, p.z);
+    }
+    mctx.strokeStyle = L.w >= 15 ? 'rgba(150,162,186,.85)' : 'rgba(108,118,140,.7)';
+    mctx.lineWidth = Math.max(2.4, L.w * 0.62);
+    mctx.stroke();
+  }
+  if (routePts.length > 1) {
+    mctx.beginPath();
+    mctx.moveTo(routePts[0].x, routePts[0].z);
+    for (let i = 1; i < routePts.length; i++) mctx.lineTo(routePts[i].x, routePts[i].z);
+    mctx.strokeStyle = 'rgba(255,212,121,.95)';
+    mctx.lineWidth = 3.4 / K;
+    mctx.stroke();
+  }
+  const isPick = game.state === 'pickup';
+  const col = isPick ? '#7ee0a8' : '#ffd479';
+  const pulse = 6.5 + Math.sin(t * 3.4) * 2.2;
+  mctx.beginPath();
+  mctx.arc(game.tx, game.tz, pulse / K, 0, TAU);
+  mctx.strokeStyle = col;
+  mctx.lineWidth = 2 / K;
+  mctx.stroke();
+  mctx.beginPath();
+  mctx.arc(game.tx, game.tz, 4.4 / K, 0, TAU);
+  mctx.fillStyle = col;
+  mctx.fill();
+  mctx.restore();
+  mctx.save();
+  mctx.translate(half, half);
+  mctx.beginPath();
+  mctx.moveTo(0, -8);
+  mctx.lineTo(5.5, 7);
+  mctx.lineTo(0, 3.5);
+  mctx.lineTo(-5.5, 7);
+  mctx.closePath();
+  mctx.fillStyle = '#ffffff';
+  mctx.fill();
+  mctx.strokeStyle = 'rgba(0,0,0,.5)';
+  mctx.lineWidth = 1;
+  mctx.stroke();
+  mctx.restore();
+  if (routePts.length > 1) {
+    const last = routePts[routePts.length - 1];
+    const dx = last.x - player.x, dz = last.z - player.z;
+    const ca = Math.cos(player.ang), sa = Math.sin(player.ang);
+    const rx = dx * ca - dz * sa;
+    const rz = dx * sa + dz * ca;
+    if (Math.hypot(rx, rz) > range * 0.92) {
+      const a = Math.atan2(rx, -rz);
+      mctx.save();
+      mctx.translate(half + Math.sin(a) * (half - 9), half - Math.cos(a) * (half - 9));
+      mctx.rotate(a);
+      mctx.beginPath();
+      mctx.moveTo(0, -5); mctx.lineTo(4.5, 4); mctx.lineTo(-4.5, 4);
+      mctx.closePath();
+      mctx.fillStyle = col;
+      mctx.fill();
+      mctx.restore();
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ soundtrack */
+const musicEl = new Audio();
+musicEl.loop = true;
+musicEl.preload = 'auto';
+musicEl.crossOrigin = 'anonymous';
+let musicURL = null, musicName = '';
+const elMusicName = $('s-musicname');
+
+function openDB() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('tuktuk3', 1);
+    r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains('files')) r.result.createObjectStore('files'); };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function idbGet(key) {
+  try {
+    const db = await openDB();
+    return await new Promise((res, rej) => {
+      const q = db.transaction('files', 'readonly').objectStore('files').get(key);
+      q.onsuccess = () => res(q.result);
+      q.onerror = () => rej(q.error);
+    });
+  } catch (e) { return null; }
+}
+async function idbPut(key, val) {
+  try {
+    const db = await openDB();
+    await new Promise((res, rej) => {
+      const tx = db.transaction('files', 'readwrite');
+      tx.objectStore('files').put(val, key);
+      tx.oncomplete = res;
+      tx.onerror = () => rej(tx.error);
+    });
+  } catch (e) {}
+}
+async function idbDel(key) {
+  try {
+    const db = await openDB();
+    await new Promise((res, rej) => {
+      const tx = db.transaction('files', 'readwrite');
+      tx.objectStore('files').delete(key);
+      tx.oncomplete = res;
+      tx.onerror = () => rej(tx.error);
+    });
+  } catch (e) {}
+}
+function paintMusicName() {
+  if (elMusicName) elMusicName.textContent = musicName || 'مفيش تراك';
+}
+function useTrack(blob, name) {
+  if (musicURL) { try { URL.revokeObjectURL(musicURL); } catch (e) {} }
+  musicURL = URL.createObjectURL(blob);
+  musicEl.src = musicURL;
+  musicName = name || 'تراك';
+  paintMusicName();
+  applyMusic();
+}
+function applyMusic() {
+  musicEl.volume = clamp(SET.musicVol, 0, 1);
+  musicEl.muted = !SET.musicOn;
+  if (!musicEl.src) return;
+  if (SET.musicOn && running && !paused) musicEl.play().catch(() => {});
+  else musicEl.pause();
+}
+async function loadMusic() {
+  const rec = await idbGet('music');
+  if (rec && rec.blob) useTrack(rec.blob, rec.name);
+  else paintMusicName();
+}
+$('s-musicfile').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  useTrack(f, f.name);
+  await idbPut('music', { blob: f, name: f.name });
+  toast('التراك اتضاف: ' + f.name, 'good');
+});
+$('s-musicclear').addEventListener('click', async () => {
+  musicEl.pause();
+  musicEl.removeAttribute('src');
+  musicEl.load();
+  if (musicURL) { try { URL.revokeObjectURL(musicURL); } catch (e) {} }
+  musicURL = null; musicName = '';
+  paintMusicName();
+  await idbDel('music');
+  toast('التراك اتمسح', '');
+});
+
+sizeMinimap();
+window.addEventListener('resize', sizeMinimap);
+loadMusic();
+if (location.hash.indexOf('dev') >= 0) {
+  window.__route = () => routePts;
+  window.__findPath = findPath;
+  window.__music = musicEl;
+  window.__useTrack = useTrack;
+  window.__minimap = mmCanvas;
 }
