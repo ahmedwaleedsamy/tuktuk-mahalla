@@ -25,7 +25,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 /* ---------- city: real street network from OpenStreetMap (ODbL) ---------- */
 const ROOFS = ['#c9a98c', '#bfa48d', '#d3b79b', '#b89a83', '#cbb095', '#c4a98e'];
 const WALLS = ['#e6d3ba', '#dcc6ab', '#e9d9c2', '#d6bfa5', '#e2cdb4', '#d8c4a9'];
-const CLS_W = { trunk: 40, primary: 34, secondary: 28, tertiary: 23, residential: 19 };
+const CLS_W = { trunk: 20, primary: 17, secondary: 14, tertiary: 11, residential: 9 };
 const WORLD_W = OSM_W, WORLD_H = OSM_H;
 const roads = [];
 for (const st of STREETS) {
@@ -178,7 +178,8 @@ function nearbyBuildings(x, y) {
       if (!ok) continue;
       const b = {
         x: cx - w / 2, y: cy - h / 2, w, h,
-        wall: pick(WALLS), roof: pick(ROOFS), tanks: [], rooms: []
+        wall: pick(WALLS), roof: pick(ROOFS), tanks: [], rooms: [],
+        hgt: rand(42, 120)
       };
       const n = randInt(0, 3);
       for (let k = 0; k < n; k++) b.tanks.push({ x: rand(0.16, 0.84), y: rand(0.16, 0.84), r: rand(7, 13) });
@@ -200,7 +201,7 @@ function nearbyBuildings(x, y) {
         if (cx > o.x - w / 2 - 6 && cx < o.x + o.w + w / 2 + 6 && cy > o.y - h / 2 - 6 && cy < o.y + o.h + h / 2 + 6) { clash = true; break; }
       }
       if (clash) continue;
-      addBuilding({ x: cx - w / 2, y: cy - h / 2, w, h, wall: pick(WALLS), roof: pick(['#b09a80', '#a89075', '#bda78c']), tanks: [], rooms: [] });
+      addBuilding({ x: cx - w / 2, y: cy - h / 2, w, h, wall: pick(WALLS), roof: pick(['#b09a80', '#a89075', '#bda78c']), tanks: [], rooms: [], hgt: rand(16, 40) });
     }
   }
 })();
@@ -288,8 +289,9 @@ const player = {
   y: startPoint.y,
   angle: -Math.PI / 2,
   speed: 0,
-  radius: 19,
+  radius: 3.6,
   hitFlash: 0,
+  bumpCd: 0,
   bump: 0
 };
 
@@ -297,7 +299,7 @@ populate();
 
 /* ---------- dynamic actors ---------- */
 const peds = [];
-for (let i = 0; i < 34; i++) {
+for (let i = 0; i < 110; i++) {
   const p = roadPoint(0);
   peds.push({
     x: p.x, y: p.y, angle: rand(0, TAU), speed: rand(32, 62),
@@ -307,7 +309,7 @@ for (let i = 0; i < 34; i++) {
 }
 
 const traffic = [];
-for (let i = 0; i < 16; i++) {
+for (let i = 0; i < 48; i++) {
   const r = pick(roads);
   traffic.push({
     road: r,
@@ -393,7 +395,7 @@ function boardPassenger() {
   game.fareDist = d;
   game.mode = 'carry';
   game.pickup = null;
-  game.timeTotal = clamp(9 + d / 120, 13, 46);
+  game.timeTotal = clamp(9 + d / 45, 13, 48);
   game.timeLeft = game.timeTotal;
   game.lastTick = 99;
   el.timerwrap.classList.add('on');
@@ -481,25 +483,26 @@ function pushOutRect(r, rad) {
 }
 
 function bumpBack(power) {
+  if (player.bumpCd > 0) return;
+  player.bumpCd = 0.28;
   const before = Math.abs(player.speed);
-  player.speed *= -0.18;
-  game.shake = Math.min(14, game.shake + power);
-  player.hitFlash = 0.25;
-  if (before > 150) Sound.crash();
+  player.speed = Math.sign(player.speed) * Math.min(Math.abs(player.speed) * 0.45, 10);
+  player.hitFlash = 0.2;
+  if (before > 55) Sound.crash();
 }
 
 function updatePlayer(dt) {
   const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
   const sp = Math.abs(player.speed);
-  player.angle += turn * Math.min(1, sp / 80) * 2.35 * dt * (player.speed < 0 ? -1 : 1);
+  player.angle += turn * Math.min(1, sp / 55) * 1.9 * dt * (player.speed < 0 ? -1 : 1);
 
-  if (keys.gas) player.speed += 310 * dt;
-  else if (keys.brake) player.speed -= 470 * dt;
+  if (keys.gas) player.speed += 105 * dt;
+  else if (keys.brake) player.speed -= 210 * dt;
   else {
-    const drop = Math.min(Math.abs(player.speed), 165 * dt);
+    const drop = Math.min(Math.abs(player.speed), 62 * dt);
     player.speed -= Math.sign(player.speed) * drop;
   }
-  player.speed = clamp(player.speed, -105, 335);
+  player.speed = clamp(player.speed, -45, 165);
 
   player.x += Math.cos(player.angle) * player.speed * dt;
   player.y += Math.sin(player.angle) * player.speed * dt;
@@ -523,15 +526,14 @@ function updatePlayer(dt) {
     const swap = Math.abs(Math.sin(s.angle || 0)) > 0.7;
     const w = swap ? s.h : s.w, h = swap ? s.w : s.h;
     const r = { x: s.x - w / 2, y: s.y - h / 2, w, h };
-    if (pushOutRect(r, player.radius + 4)) bumpBack(7);
+    if (pushOutRect(r, player.radius + 0.6)) bumpBack(7);
   }
 
   // potholes and junk
   for (const hp of holes) {
     if (dist2(player.x, player.y, hp.x, hp.y) < (hp.r + 8) * (hp.r + 8)) {
-      player.speed *= 0.988;
-      game.shake = Math.max(game.shake, 3.5);
-      player.bump = 0.25;
+      player.speed *= 0.994;
+      player.bump = 0.2;
     }
   }
   for (const j of junk) {
@@ -545,14 +547,13 @@ function updatePlayer(dt) {
       : Math.abs(player.x - bp.x) < 16 && Math.abs(player.y - bp.y) < 62;
     if (near && Math.abs(player.speed) > 70) {
       bp.hit = 0.7;
-      player.speed *= 0.72;
-      game.shake = Math.max(game.shake, 6);
-      player.bump = 0.3;
-      Sound.crash();
+      player.speed *= 0.86;
+      player.bump = 0.2;
     }
   }
 
   if (player.hitFlash > 0) player.hitFlash -= dt;
+  if (player.bumpCd > 0) player.bumpCd -= dt;
   if (player.bump > 0) player.bump -= dt;
 }
 
@@ -581,8 +582,7 @@ function updatePeds(dt) {
       p.stun = 1.3; p.run = 1.6;
       const a = Math.atan2(p.y - player.y, p.x - player.x);
       p.tx = p.x + Math.cos(a) * 180; p.ty = p.y + Math.sin(a) * 180;
-      player.speed *= 0.72;
-      game.shake = Math.max(game.shake, 6);
+      player.speed *= 0.82;
       if (game.mode === 'carry') game.timeLeft = Math.max(0.4, game.timeLeft - 2);
       toast('خد بالك من الناس!', 'bad');
     }
@@ -679,94 +679,6 @@ function roundRect(x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
-}
-
-function drawRoads(view) {
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  for (const pass of [0, 1, 2]) {
-    for (const r of roads) {
-      if (r.maxx < view.x - 60 || r.minx > view.x + view.w + 60 || r.maxy < view.y - 60 || r.miny > view.y + view.h + 60) continue;
-      if (pass === 2 && (r.cls === 'tertiary' || r.cls === 'residential')) continue;
-      ctx.beginPath();
-      ctx.moveTo(r.pts[0].x, r.pts[0].y);
-      for (let i = 1; i < r.pts.length; i++) ctx.lineTo(r.pts[i].x, r.pts[i].y);
-      if (pass === 0) { ctx.strokeStyle = '#bdb096'; ctx.lineWidth = r.w + 22; }
-      else if (pass === 1) { ctx.strokeStyle = '#3b3a42'; ctx.lineWidth = r.w; }
-      else {
-        ctx.strokeStyle = 'rgba(240,232,200,.38)';
-        ctx.lineWidth = 2;
-        ctx.setLineDash([22, 26]);
-      }
-      ctx.stroke();
-      if (pass === 2) ctx.setLineDash([]);
-    }
-  }
-}
-
-function drawBuildings(view) {
-  const seen = new Set();
-  const cx0 = Math.floor((view.x - 60) / B_CELL), cx1 = Math.floor((view.x + view.w + 60) / B_CELL);
-  const cy0 = Math.floor((view.y - 60) / B_CELL), cy1 = Math.floor((view.y + view.h + 60) / B_CELL);
-  for (let cx = cx0; cx <= cx1; cx++) {
-    for (let cy = cy0; cy <= cy1; cy++) {
-      const arr = bGrid.get(cx + ',' + cy);
-      if (!arr) continue;
-      for (const id of arr) {
-        if (seen.has(id)) continue;
-        seen.add(id);
-        const b = buildings[id];
-        ctx.fillStyle = 'rgba(20,14,10,.20)';
-        roundRect(b.x + 6, b.y + 8, b.w, b.h, 6); ctx.fill();
-        ctx.fillStyle = b.wall;
-        roundRect(b.x, b.y, b.w, b.h, 5); ctx.fill();
-        ctx.fillStyle = b.roof;
-        roundRect(b.x + 6, b.y + 6, b.w - 12, b.h - 12, 4); ctx.fill();
-        ctx.strokeStyle = 'rgba(80,55,35,.30)'; ctx.lineWidth = 1.6; ctx.stroke();
-        for (const r of b.rooms) {
-          ctx.fillStyle = 'rgba(0,0,0,.14)';
-          roundRect(b.x + 6 + r.x * b.w + 3, b.y + 6 + r.y * b.h + 3, r.w * b.w, r.h * b.h, 3); ctx.fill();
-          ctx.fillStyle = r.c;
-          roundRect(b.x + 6 + r.x * b.w, b.y + 6 + r.y * b.h, r.w * b.w, r.h * b.h, 3); ctx.fill();
-        }
-        for (const t of b.tanks) {
-          const tx = b.x + t.x * b.w, ty = b.y + t.y * b.h;
-          ctx.fillStyle = 'rgba(0,0,0,.18)';
-          ctx.beginPath(); ctx.arc(tx + 2, ty + 2, t.r, 0, TAU); ctx.fill();
-          ctx.fillStyle = '#eef2f5';
-          ctx.beginPath(); ctx.arc(tx, ty, t.r, 0, TAU); ctx.fill();
-          ctx.strokeStyle = 'rgba(40,60,80,.22)'; ctx.lineWidth = 1.3; ctx.stroke();
-        }
-      }
-    }
-  }
-}
-
-function drawStreetLabels(view) {
-  ctx.save();
-  ctx.fillStyle = 'rgba(255,248,220,.26)';
-  ctx.font = '700 15px Cairo, Tahoma, sans-serif';
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const r of roads) {
-    if (r.w < 23) continue;
-    if (r.maxx < view.x - 60 || r.minx > view.x + view.w + 60 || r.maxy < view.y - 60 || r.miny > view.y + view.h + 60) continue;
-    let acc = 0;
-    for (let i = 0; i < r.pts.length - 1; i++) {
-      const a = r.pts[i], b = r.pts[i + 1];
-      const L = Math.hypot(b.x - a.x, b.y - a.y);
-      acc += L;
-      if (acc < 380) continue;
-      acc = 0;
-      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      if (!visible(mx, my, view, 40)) continue;
-      const ang = Math.atan2(b.y - a.y, b.x - a.x);
-      ctx.save();
-      ctx.translate(mx, my);
-      ctx.rotate(Math.abs(ang) > Math.PI / 2 ? ang + Math.PI : ang);
-      ctx.fillText(r.name, 0, 0);
-      ctx.restore();
-    }
-  }
-  ctx.restore();
 }
 
 function drawTuktuk(x, y, angle, body, roof) {
@@ -889,90 +801,6 @@ function visible(x, y, view, pad) {
   return x > view.x - pad && x < view.x + view.w + pad && y > view.y - pad && y < view.y + view.h + pad;
 }
 
-function drawWorld() {
-  const vw = W / cam.zoom, vh = H / cam.zoom;
-  const view = { x: cam.x - vw / 2, y: cam.y - vh / 2 - CAM_OFFSET_Y / cam.zoom, w: vw, h: vh + 80 };
-
-  ctx.fillStyle = '#9b8d74';
-  ctx.fillRect(view.x - 20, view.y - 20, view.w + 40, view.h + 40);
-
-  // ground texture
-  ctx.fillStyle = 'rgba(110,92,64,.13)';
-  const gx = Math.floor(view.x / 90) * 90, gy = Math.floor(view.y / 90) * 90;
-  for (let x = gx; x < view.x + view.w; x += 90) {
-    for (let y = gy; y < view.y + view.h; y += 90) {
-      ctx.fillRect(x + ((x * 7 + y * 13) % 50), y + ((x * 3 + y * 11) % 50), 4, 4);
-    }
-  }
-
-  drawRoads(view);
-  drawBuildings(view);
-  drawStreetLabels(view);
-
-  for (const hp of holes) {
-    if (!visible(hp.x, hp.y, view, 40)) continue;
-    ctx.fillStyle = '#22212a';
-    ctx.beginPath(); ctx.ellipse(hp.x, hp.y, hp.r, hp.r * 0.72, 0.4, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#2c2b34';
-    ctx.beginPath(); ctx.ellipse(hp.x, hp.y - 1, hp.r * 0.68, hp.r * 0.46, 0.4, 0, TAU); ctx.fill();
-  }
-  for (const j of junk) {
-    if (!visible(j.x, j.y, view, 30)) continue;
-    if (j.kind === 'water') {
-      ctx.fillStyle = 'rgba(90,140,160,.35)';
-      ctx.beginPath(); ctx.ellipse(j.x, j.y, j.r, j.r * 0.6, 0.6, 0, TAU); ctx.fill();
-    } else {
-      ctx.fillStyle = 'rgba(150,130,90,.55)';
-      for (let i = 0; i < 4; i++) {
-        ctx.beginPath();
-        ctx.arc(j.x + Math.cos(i * 2) * j.r * 0.5, j.y + Math.sin(i * 2) * j.r * 0.4, j.r * 0.35, 0, TAU);
-        ctx.fill();
-      }
-    }
-  }
-  for (const bp of bumps) {
-    if (!visible(bp.x, bp.y, view, 60)) continue;
-    const w = bp.vertical ? 120 : 18, h = bp.vertical ? 18 : 120;
-    ctx.fillStyle = '#e0b23c';
-    roundRect(bp.x - w / 2, bp.y - h / 2, w, h, 5); ctx.fill();
-    ctx.fillStyle = 'rgba(30,26,22,.75)';
-    const n = 7;
-    for (let i = 0; i < n; i++) {
-      if (i % 2) continue;
-      if (bp.vertical) ctx.fillRect(bp.x - w / 2 + (i * w) / n, bp.y - h / 2, w / n, h);
-      else ctx.fillRect(bp.x - w / 2, bp.y - h / 2 + (i * h) / n, w, h / n);
-    }
-  }
-  for (const s of solids) {
-    if (!visible(s.x, s.y, view, 70)) continue;
-    if (s.type === 'cart') drawCart(s.x, s.y, s.angle);
-    else if (s.type === 'van') drawVan(s.x, s.y, s.angle, s.color);
-    else if (s.type === 'kiosk') drawKiosk(s.x, s.y, s.color);
-    else if (s.type === 'tuktuk') drawTuktuk(s.x, s.y, s.angle, s.color, '#f0c04a');
-    else drawPalm(s.x, s.y);
-  }
-  for (const p of peds) if (visible(p.x, p.y, view, 40)) drawPed(p);
-  for (const c of traffic) {
-    if (!visible(c.x, c.y, view, 90)) continue;
-    if (c.kind === 'van') drawVan(c.x, c.y, c.angle, c.color);
-    else drawTuktuk(c.x, c.y, c.angle, c.color, '#f0c04a');
-  }
-  if (game.pickup) drawPickupMarker(game.pickup);
-  if (game.dest) drawDestMarker(game.dest);
-
-  drawTuktuk(player.x, player.y, player.angle, player.hitFlash > 0 ? '#ff7a6b' : '#2f6fb0', '#f0c04a');
-
-  if (Math.abs(player.speed) > 200) {
-    ctx.fillStyle = 'rgba(200,190,170,.18)';
-    for (let i = 0; i < 3; i++) {
-      const a = player.angle + Math.PI + rand(-0.5, 0.5);
-      ctx.beginPath();
-      ctx.arc(player.x + Math.cos(a) * 26, player.y + Math.sin(a) * 26, rand(3, 7), 0, TAU);
-      ctx.fill();
-    }
-  }
-}
-
 function drawPickupMarker(p) {
   const t = game.t;
   const pulse = 1 + Math.sin(t * 4) * 0.12;
@@ -1076,6 +904,346 @@ function render() {
   drawArrow(game.dest, '#7ee0a8');
 }
 
+/* ---------- 3D street view ---------- */
+const cam3 = { x: 0, y: 0, z: 20, yaw: 0, focal: 600, horizon: 0, init: false };
+let lastDt = 0.016;
+
+function insideBuilding(x, y) {
+  for (const id of nearbyBuildings(x, y)) {
+    const b = buildings[id];
+    if (x > b.x - 3 && x < b.x + b.w + 3 && y > b.y - 3 && y < b.y + b.h + 3) return true;
+  }
+  return false;
+}
+
+function setupCam() {
+  let back = 38;
+  const height = 26;
+  let tx = player.x - Math.cos(player.angle) * back;
+  let ty = player.y - Math.sin(player.angle) * back;
+  for (let k = 1; k > 0.2; k -= 0.15) {
+    const cx = player.x - Math.cos(player.angle) * back * k;
+    const cy = player.y - Math.sin(player.angle) * back * k;
+    if (!insideBuilding(cx, cy)) { tx = cx; ty = cy; break; }
+    tx = cx; ty = cy;
+  }
+  if (!cam3.init) { cam3.x = tx; cam3.y = ty; cam3.yaw = player.angle; cam3.init = true; }
+  const k = 1 - Math.pow(0.0000015, lastDt);
+  cam3.x += (tx - cam3.x) * k;
+  cam3.y += (ty - cam3.y) * k;
+  let dy = player.angle - cam3.yaw;
+  while (dy > Math.PI) dy -= TAU;
+  while (dy < -Math.PI) dy += TAU;
+  cam3.yaw += dy * k;
+  cam3.z = height;
+  cam3.focal = W * 1.05;
+  cam3.horizon = H * 0.46;
+}
+
+function proj(wx, wy, wz) {
+  const dx = wx - cam3.x, dy = wy - cam3.y;
+  const f = dx * Math.cos(cam3.yaw) + dy * Math.sin(cam3.yaw);
+  if (f < 3) return null;
+  const r = -dx * Math.sin(cam3.yaw) + dy * Math.cos(cam3.yaw);
+  const k = cam3.focal / f;
+  return { x: W / 2 + r * k, y: cam3.horizon - ((wz || 0) - cam3.z) * k, k, f };
+}
+
+function shade(hex, f) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.min(255, ((n >> 16) & 255) * f) | 0;
+  const g = Math.min(255, ((n >> 8) & 255) * f) | 0;
+  const b = Math.min(255, (n & 255) * f) | 0;
+  return 'rgb(' + r + ',' + g + ',' + b + ')';
+}
+
+function drawSky() {
+  const g = ctx.createLinearGradient(0, 0, 0, cam3.horizon + 40);
+  g.addColorStop(0, '#1b1e33');
+  g.addColorStop(0.55, '#4a3a52');
+  g.addColorStop(0.82, '#b9713f');
+  g.addColorStop(1, '#e8a45c');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, cam3.horizon + 2);
+  const sx = W * 0.72, sy = cam3.horizon - H * 0.02;
+  const rg = ctx.createRadialGradient(sx, sy, 0, sx, sy, H * 0.34);
+  rg.addColorStop(0, 'rgba(255,214,150,.75)');
+  rg.addColorStop(0.4, 'rgba(255,160,90,.28)');
+  rg.addColorStop(1, 'rgba(255,140,80,0)');
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, W, cam3.horizon + 2);
+  ctx.fillStyle = '#6d6151';
+  ctx.fillRect(0, cam3.horizon, W, H - cam3.horizon);
+}
+
+function drawGround3D() {
+  const R = 620;
+  for (const r of roads) {
+    if (r.maxx < cam3.x - R || r.minx > cam3.x + R || r.maxy < cam3.y - R || r.miny > cam3.y + R) continue;
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const a = r.pts[i], b = r.pts[i + 1];
+      if (Math.hypot(a.x - cam3.x, a.y - cam3.y) > R && Math.hypot(b.x - cam3.x, b.y - cam3.y) > R) continue;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const L = Math.max(0.001, Math.hypot(dx, dy));
+      const ux = -dy / L, uy = dx / L;
+      const hw = r.w / 2;
+      const p1 = proj(a.x + ux * hw, a.y + uy * hw, 0), p2 = proj(b.x + ux * hw, b.y + uy * hw, 0);
+      const p3 = proj(b.x - ux * hw, b.y - uy * hw, 0), p4 = proj(a.x - ux * hw, a.y - uy * hw, 0);
+      if (!p1 || !p2 || !p3 || !p4) continue;
+      const d = Math.min(p1.f, p2.f);
+      const fogf = clamp(1 - (d - 200) / 520, 0.45, 1);
+      // sidewalk band
+      const sw = hw + 4;
+      const s1 = proj(a.x + ux * sw, a.y + uy * sw, 0), s2 = proj(b.x + ux * sw, b.y + uy * sw, 0);
+      const s3 = proj(b.x - ux * sw, b.y - uy * sw, 0), s4 = proj(a.x - ux * sw, a.y - uy * sw, 0);
+      if (s1 && s2 && s3 && s4) {
+        ctx.fillStyle = shade('#9c8f74', fogf);
+        ctx.beginPath();
+        ctx.moveTo(s1.x, s1.y); ctx.lineTo(s2.x, s2.y); ctx.lineTo(s3.x, s3.y); ctx.lineTo(s4.x, s4.y);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.fillStyle = shade('#3a3941', fogf);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.lineTo(p4.x, p4.y);
+      ctx.closePath(); ctx.fill();
+      // centre dashes on the bigger streets
+      if (r.w > 12 && d < 420) {
+        const m1 = proj(a.x, a.y, 0), m2 = proj(b.x, b.y, 0);
+        if (m1 && m2) {
+          ctx.strokeStyle = shade('#cfc7a8', fogf * 0.55);
+          ctx.lineWidth = Math.max(1, 1.6 * m1.k * 0.02);
+          ctx.beginPath(); ctx.moveTo(m1.x, m1.y); ctx.lineTo(m2.x, m2.y); ctx.stroke();
+        }
+      }
+    }
+  }
+}
+
+function drawBuilding3D(b) {
+  const x0 = b.x, x1 = b.x + b.w, y0 = b.y, y1 = b.y + b.h;
+  const hgt = b.hgt || 60;
+  const base = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const pb = [], pt = [];
+  for (const q of base) {
+    const g = proj(q[0], q[1], 0), t = proj(q[0], q[1], hgt);
+    if (!g || !t) return;
+    pb.push(g); pt.push(t);
+  }
+  const dist = Math.hypot((x0 + x1) / 2 - cam3.x, (y0 + y1) / 2 - cam3.y);
+  const fogf = clamp(1 - (dist - 220) / 620, 0.5, 1);
+  const lightA = cam3.yaw + 2.2;
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4;
+    const ex = base[j][0] - base[i][0], ey = base[j][1] - base[i][1];
+    const nx = ey, ny = -ex;
+    const mx = (base[i][0] + base[j][0]) / 2, my = (base[i][1] + base[j][1]) / 2;
+    if (nx * (cam3.x - mx) + ny * (cam3.y - my) <= 0) continue;
+    const nl = Math.max(0.001, Math.hypot(nx, ny));
+    const lit = 0.72 + 0.32 * Math.max(0, (nx / nl) * Math.cos(lightA) + (ny / nl) * Math.sin(lightA));
+    ctx.fillStyle = shade(b.wall, lit * fogf);
+    ctx.beginPath();
+    ctx.moveTo(pb[i].x, pb[i].y);
+    ctx.lineTo(pb[j].x, pb[j].y);
+    ctx.lineTo(pt[j].x, pt[j].y);
+    ctx.lineTo(pt[i].x, pt[i].y);
+    ctx.closePath(); ctx.fill();
+
+    if (dist < 380) {
+      const bx = pb[j].x - pb[i].x, by = pb[j].y - pb[i].y;
+      const wx = pt[i].x - pb[i].x, wy = pt[i].y - pb[i].y;
+      for (let u = 0.1; u < 0.9; u += 0.18) {
+        for (let v = 0.14; v < 0.82; v += 0.24) {
+          const ax = pb[i].x + bx * u + wx * v;
+          const ay = pb[i].y + by * u + wy * v;
+          ctx.fillStyle = ((Math.round(u * 10) + Math.round(v * 10)) % 3 === 0) ? 'rgba(255,206,130,.55)' : 'rgba(26,30,44,.45)';
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(ax + bx * 0.08, ay + by * 0.08);
+          ctx.lineTo(ax + bx * 0.08 + wx * 0.1, ay + by * 0.08 + wy * 0.1);
+          ctx.lineTo(ax + wx * 0.1, ay + wy * 0.1);
+          ctx.closePath(); ctx.fill();
+        }
+      }
+    }
+  }
+  ctx.fillStyle = shade(b.roof, 1.0 * fogf);
+  ctx.beginPath();
+  ctx.moveTo(pt[0].x, pt[0].y); ctx.lineTo(pt[1].x, pt[1].y);
+  ctx.lineTo(pt[2].x, pt[2].y); ctx.lineTo(pt[3].x, pt[3].y);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,.25)'; ctx.lineWidth = 1; ctx.stroke();
+}
+
+function drawCity3D() {
+  const R = 640;
+  const seen = new Set();
+  const list = [];
+  const cx0 = Math.floor((cam3.x - R) / B_CELL), cx1 = Math.floor((cam3.x + R) / B_CELL);
+  const cy0 = Math.floor((cam3.y - R) / B_CELL), cy1 = Math.floor((cam3.y + R) / B_CELL);
+  for (let cx = cx0; cx <= cx1; cx++) {
+    for (let cy = cy0; cy <= cy1; cy++) {
+      const arr = bGrid.get(cx + ',' + cy);
+      if (!arr) continue;
+      for (const id of arr) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const b = buildings[id];
+        const d = Math.hypot(b.x + b.w / 2 - cam3.x, b.y + b.h / 2 - cam3.y);
+        if (d > R || d < 14) continue;
+        list.push({ b, d });
+      }
+    }
+  }
+  list.sort((a, b) => b.d - a.d);
+  for (const it of list) drawBuilding3D(it.b);
+}
+
+function drawActor3D(x, y, hgt, w, color, kind) {
+  const p = proj(x, y, 0);
+  if (!p || p.f > 620) return;
+  const h = hgt * p.k;
+  const wpx = w * p.k;
+  if (h < 1.5) return;
+  const fogf = clamp(1 - (p.f - 200) / 520, 0.45, 1);
+  ctx.fillStyle = shade(color, fogf);
+  if (kind === 'ped') {
+    ctx.fillRect(p.x - wpx / 2, p.y - h, wpx, h);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y - h - wpx * 0.5, wpx * 0.55, 0, TAU);
+    ctx.fill();
+  } else {
+    ctx.fillRect(p.x - wpx / 2, p.y - h, wpx, h);
+    ctx.fillStyle = shade('#2a2a30', fogf);
+    ctx.fillRect(p.x - wpx / 2, p.y - h * 0.35, wpx, h * 0.2);
+  }
+}
+
+function drawActors3D() {
+  const items = [];
+  for (const p of peds) {
+    const d = Math.hypot(p.x - cam3.x, p.y - cam3.y);
+    if (d < 600) items.push({ d, kind: 'ped', x: p.x, y: p.y, h: 7, w: 3, c: p.color });
+  }
+  for (const c of traffic) {
+    const d = Math.hypot(c.x - cam3.x, c.y - cam3.y);
+    if (d < 600) items.push({ d, kind: 'car', x: c.x, y: c.y, h: 8, w: 14, c: c.color });
+  }
+  for (const s of solids) {
+    if (s.type === 'palm') continue;
+    const d = Math.hypot(s.x - cam3.x, s.y - cam3.y);
+    if (d < 320) items.push({ d, kind: 'car', x: s.x, y: s.y, h: s.type === 'van' ? 9 : 6, w: s.w, c: s.color || '#b98a4a' });
+  }
+  items.sort((a, b) => b.d - a.d);
+  for (const it of items) drawActor3D(it.x, it.y, it.h, it.w, it.c, it.kind);
+}
+
+function drawMarker3D(target, color) {
+  if (!target) return;
+  const p = proj(target.x, target.y, 0);
+  if (!p) return;
+  const h = 26 * p.k;
+  const bob = Math.sin(game.t * 3) * 0.1;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(2, 3 * p.k * 0.03);
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, 12 * p.k, 5 * p.k, 0, 0, TAU);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(p.x, p.y - h * (0.55 + bob));
+  ctx.lineTo(p.x, p.y - h * 0.15);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y - h * 0.62, Math.max(4, 7 * p.k * 0.06), 0, TAU);
+  ctx.fill();
+}
+
+function drawPlayerSprite() {
+  const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  const w = Math.min(W * 0.30, 140), h = w * 0.72;
+  const x = W / 2, y = H - 150;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(turn * 0.06);
+  // ground shadow
+  ctx.fillStyle = 'rgba(0,0,0,.38)';
+  ctx.beginPath(); ctx.ellipse(0, 4, w * 0.46, h * 0.10, 0, 0, TAU); ctx.fill();
+  // rear wheels
+  ctx.fillStyle = '#141419';
+  roundRect(-w * 0.50, -h * 0.34, w * 0.15, h * 0.30, 4); ctx.fill();
+  roundRect(w * 0.35, -h * 0.34, w * 0.15, h * 0.30, 4); ctx.fill();
+  // body
+  const bg = ctx.createLinearGradient(0, -h * 0.9, 0, 0);
+  bg.addColorStop(0, '#3d84c9');
+  bg.addColorStop(1, '#255a92');
+  ctx.fillStyle = bg;
+  roundRect(-w * 0.44, -h * 0.78, w * 0.88, h * 0.74, h * 0.10); ctx.fill();
+  // canopy roof
+  ctx.fillStyle = '#f0c04a';
+  roundRect(-w * 0.40, -h * 1.12, w * 0.80, h * 0.34, h * 0.10); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,.18)';
+  roundRect(-w * 0.40, -h * 0.80, w * 0.80, h * 0.06, 2); ctx.fill();
+  // rear opening with curtain and passenger silhouette
+  ctx.fillStyle = 'rgba(22,26,34,.85)';
+  roundRect(-w * 0.30, -h * 0.70, w * 0.60, h * 0.44, h * 0.06); ctx.fill();
+  ctx.fillStyle = 'rgba(220,215,200,.35)';
+  roundRect(-w * 0.28, -h * 0.68, w * 0.56, h * 0.10, 3); ctx.fill();
+  // tail lights
+  ctx.fillStyle = '#ff5a4a';
+  roundRect(-w * 0.42, -h * 0.30, w * 0.10, h * 0.08, 2); ctx.fill();
+  roundRect(w * 0.32, -h * 0.30, w * 0.10, h * 0.08, 2); ctx.fill();
+  // bumper
+  ctx.fillStyle = '#1d1d24';
+  roundRect(-w * 0.44, -h * 0.12, w * 0.88, h * 0.10, 3); ctx.fill();
+  ctx.restore();
+}
+
+function drawArrows3D() {
+  const list = [{ t: game.pickup, c: '#ffd479' }, { t: game.dest, c: '#7ee0a8' }];
+  for (const it of list) {
+    if (!it.t) continue;
+    const p = proj(it.t.x, it.t.y, 0);
+    if (p && p.x > 40 && p.x < W - 40 && p.y > 140 && p.y < H - 160) continue;
+    let sx, sy;
+    if (p) { sx = p.x; sy = p.y; }
+    else {
+      const ang = Math.atan2(it.t.y - player.y, it.t.x - player.x) - player.angle;
+      sx = W / 2 + Math.sin(ang) * W * 0.4;
+      sy = H * 0.7;
+    }
+    const mx = clamp(sx, 44, W - 44), my = clamp(sy, 150, H - 170);
+    const ang = Math.atan2(my - H / 2, mx - W / 2);
+    ctx.save();
+    ctx.translate(mx, my);
+    ctx.rotate(ang);
+    ctx.fillStyle = it.c;
+    ctx.beginPath();
+    ctx.moveTo(16, 0); ctx.lineTo(-10, 10); ctx.lineTo(-10, -10);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+    const d = Math.round(Math.sqrt(dist2(it.t.x, it.t.y, player.x, player.y)) / 10);
+    ctx.fillStyle = 'rgba(0,0,0,.5)';
+    roundRect(mx - 31, my + 14, 62, 22, 8); ctx.fill();
+    ctx.fillStyle = it.c;
+    ctx.font = '700 12px Cairo, Tahoma, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(fmt(d) + ' متر', mx, my + 25);
+  }
+}
+
+function render() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  setupCam();
+  drawSky();
+  drawGround3D();
+  drawCity3D();
+  drawActors3D();
+  drawMarker3D(game.pickup, '#ffd479');
+  drawMarker3D(game.dest, '#7ee0a8');
+  drawPlayerSprite();
+  drawArrows3D();
+}
+
 function currentStreet() {
   const nr = nearestRoad(player.x, player.y, 120);
   if (!nr || nr.edge > 9) return '';
@@ -1155,6 +1323,7 @@ function frame(now) {
   let dt = (now - last) / 1000;
   last = now;
   if (dt > 0.05) dt = 0.05;
+  lastDt = dt;
 
   if (game.state === 'play') {
     update(dt);
@@ -1187,7 +1356,7 @@ function frame(now) {
 if (location.hash.indexOf('dev') >= 0) {
   resetGame();
   window.__devAuto = true;
-  window.__game = game; window.__player = player; window.__keys = keys;
+  window.__game = game; window.__player = player; window.__keys = keys; window.__roads = roads;
   setInterval(() => {
     document.title = 'M' + Math.round(game.money) + ' F' + game.fares + ' mode:' + game.mode +
       ' miss' + game.misses + ' state:' + game.state + ' spd' + Math.round(player.speed) +
@@ -1202,7 +1371,7 @@ if (location.hash.indexOf('dev') >= 0) {
     while (d < -Math.PI) d += TAU;
     keys.left = d < -0.06;
     keys.right = d > 0.06;
-    keys.gas = !(Math.abs(d) > 1.0 && Math.abs(player.speed) > 120);
+    keys.gas = Math.abs(player.speed) < 6 ? true : !(Math.abs(d) > 1.1 && Math.abs(player.speed) > 70);
     keys.brake = (Math.abs(d) > 1.6 && Math.abs(player.speed) < 8) ? false : false;
     if (Math.abs(d) > 1.6 && Math.abs(player.speed) < 8) { keys.gas = false; keys.brake = true; }
   }, 60);
