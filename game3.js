@@ -92,57 +92,63 @@ const texDirt = makeTex(128, 128, (g, w, h) => {
   }
 });
 
-/* facade: plaster + windows + shop front at street level. plain corner (u>.88,v>.88) is for roofs */
-const PLAN = { cols: 4, rows: 3, vTop: 0.94, vShop: 0.16, win: [] };
-(function planFacade() {
-  const cw = 1 / PLAN.cols, ch = (PLAN.vTop - PLAN.vShop) / PLAN.rows;
-  for (let r = 0; r < PLAN.rows; r++) for (let c = 0; c < PLAN.cols; c++) {
-    PLAN.win.push({
-      u: c * cw + cw * 0.2, v: PLAN.vTop - (r + 1) * ch + ch * 0.22,
-      w: cw * 0.6, h: ch * 0.56, lit: Math.random() < 0.33
-    });
+/* ---- facade textures: three distinct variants ---- */
+function makeFacadeSet(o) {
+  const win = [];
+  const cw = 1 / o.cols, ch = 1 / o.rows;
+  for (let r = 0; r < o.rows; r++) {
+    for (let c = 0; c < o.cols; c++) {
+      win.push({
+        u: c * cw + cw * (0.5 - o.winW / 2),
+        v: 1 - (r + 1) * ch + ch * (0.5 - o.winH / 2),
+        w: cw * o.winW, h: ch * o.winH, lit: Math.random() < o.litP
+      });
+    }
   }
-})();
-const SHOPS = ['#2f5f4a', '#7a3f3a', '#3c4f7a', '#8a6a33', '#4a4a52', '#5c3f5e'];
-function drawFacade(g, w, h) {
-  g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 1400; i++) { g.fillStyle = 'rgba(206,202,194,.3)'; g.fillRect(Math.random() * w, Math.random() * h, 3, 3); }
-  for (const q of PLAN.win) {
-    const x = q.u * w, y = (1 - q.v - q.h) * h, ww = q.w * w, wh = q.h * h;
-    g.fillStyle = '#8b8375'; g.fillRect(x - 3, y - 3, ww + 6, wh + 6);
-    g.fillStyle = q.lit ? '#ffd79a' : '#2b2f3a';
-    g.fillRect(x, y, ww, wh);
-    g.fillStyle = 'rgba(255,255,255,.14)'; g.fillRect(x, y, ww, wh * 0.18);
-    g.strokeStyle = 'rgba(40,40,44,.5)'; g.lineWidth = 2;
-    g.beginPath(); g.moveTo(x + ww / 2, y); g.lineTo(x + ww / 2, y + wh); g.stroke();
-  }
-  const sy = h * (1 - PLAN.vShop);
-  g.fillStyle = '#2a2e36'; g.fillRect(0, sy, w, h - sy);
-  for (let i = 0; i < 4; i++) {
-    const x = i * (w / 4);
-    g.fillStyle = SHOPS[(i * 3 + 1) % SHOPS.length];
-    g.fillRect(x + 2, sy + 2, w / 4 - 4, h * 0.055);
-    g.fillStyle = 'rgba(12,14,20,.82)';
-    g.fillRect(x + 6, sy + h * 0.065, w / 4 - 12, h * 0.07);
-    g.fillStyle = 'rgba(255,214,150,.45)';
-    g.fillRect(x + 9, sy + h * 0.072, w / 4 - 18, h * 0.035);
-  }
-  g.fillStyle = '#ece7dd'; g.fillRect(w * 0.88, h * 0.88, w * 0.12, h * 0.12);
+  const map = makeTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 1300; i++) {
+      g.fillStyle = 'rgba(204,198,188,.28)';
+      g.fillRect(Math.random() * w, Math.random() * h, 3, 3);
+    }
+    if (o.balcony) {
+      for (let r = 0; r < o.rows; r++) {
+        const y = h * (1 - (r + 1) / o.rows) + h * 0.02;
+        g.fillStyle = 'rgba(118,110,98,.5)';
+        g.fillRect(0, y, w, h * 0.012);
+      }
+    }
+    for (const q of win) {
+      const x = q.u * w, y = (1 - q.v - q.h) * h, ww = q.w * w, wh = q.h * h;
+      g.fillStyle = '#8b8375'; g.fillRect(x - 3, y - 3, ww + 6, wh + 6);
+      g.fillStyle = q.lit ? '#ffd79a' : '#2b2f3a';
+      g.fillRect(x, y, ww, wh);
+      g.fillStyle = 'rgba(255,255,255,.14)'; g.fillRect(x, y, ww, wh * 0.18);
+      g.strokeStyle = 'rgba(38,38,42,.5)'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(x + ww / 2, y); g.lineTo(x + ww / 2, y + wh); g.stroke();
+      if (o.shutter) {
+        g.fillStyle = 'rgba(46,54,48,.85)';
+        g.fillRect(x - ww * 0.22, y, ww * 0.18, wh);
+        g.fillRect(x + ww * 1.04, y, ww * 0.18, wh);
+      }
+    }
+  });
+  const emi = makeTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#000000'; g.fillRect(0, 0, w, h);
+    for (const q of win) {
+      if (!q.lit) continue;
+      g.fillStyle = '#ffd9a4';
+      g.fillRect(q.u * w, (1 - q.v - q.h) * h, q.w * w, q.h * h);
+    }
+  });
+  return { map, emi };
 }
-const texFacade = makeTex(256, 256, drawFacade);
-const texEmissive = makeTex(256, 256, (g, w, h) => {
-  g.fillStyle = '#000000'; g.fillRect(0, 0, w, h);
-  for (const q of PLAN.win) {
-    if (!q.lit) continue;
-    g.fillStyle = '#ffd9a4';
-    g.fillRect(q.u * w, (1 - q.v - q.h) * h, q.w * w, q.h * h);
-  }
-  const sy = h * (1 - PLAN.vShop);
-  for (let i = 0; i < 4; i++) {
-    g.fillStyle = 'rgba(255,206,140,.85)';
-    g.fillRect(i * (w / 4) + 9, sy + h * 0.072, w / 4 - 18, h * 0.035);
-  }
-});
+const SHOPS = ['#2f5f4a', '#7a3f3a', '#3c4f7a', '#8a6a33', '#4a4a52', '#5c3f5e'];
+const FACADES = [
+  makeFacadeSet({ cols: 4, rows: 2, winW: 0.50, winH: 0.60, litP: 0.20, balcony: false, shutter: false }),
+  makeFacadeSet({ cols: 3, rows: 2, winW: 0.62, winH: 0.46, litP: 0.17, balcony: true, shutter: false }),
+  makeFacadeSet({ cols: 5, rows: 2, winW: 0.60, winH: 0.56, litP: 0.24, balcony: false, shutter: true })
+];
 
 /* ------------------------------------------------------------------ sky + light */
 const SKIES = {
@@ -199,7 +205,8 @@ function applyTod() {
   amb.intensity = S.amb;
   renderer.toneMappingExposure = S.exp;
   if (matLampBulb) matLampBulb.color.setHex(S.lamp > 0.2 ? 0xffd9a0 : 0xbfc4cc);
-  if (matWindowEmissive) matWindowEmissive.emissiveIntensity = SET.tod === 'day' ? 0.25 : 1.15;
+  for (const m of bldMats) m.emissiveIntensity = SET.tod === 'day' ? 0.22 : 1.15;
+  if (typeof shopMat !== 'undefined' && shopMat) shopMat.emissiveIntensity = SET.tod === 'day' ? 0.12 : 0.55;
 }
 
 /* ------------------------------------------------------------------ street data */
@@ -382,7 +389,7 @@ scene.add(new THREE.Mesh(toGeom(B_kerb), matKerb));
 scene.add(new THREE.Mesh(toGeom(B_dash), matDash));
 
 /* ------------------------------------------------------------------ buildings */
-const WALLS_OK = [0xd7c6a8, 0xc9b596, 0xbda98c, 0xe0d2b8, 0xbfae94, 0xcdb9a0, 0xa8917a, 0xd2bfa2];
+const WALLS_OK = [0xe8dcc2, 0xd7b98d, 0xc9a276, 0xefe6d2, 0xb7a390, 0xd9b7a4, 0xc08a6a, 0xa8b3a6, 0xb2a48e, 0xe0c9a6, 0xcfc3b4, 0xa98f76];
 const obbs = [];
 const bGrid = new Map();
 const BCELL = 30;
@@ -404,33 +411,99 @@ function bNear(x, z, r) {
   return out;
 }
 
-const B_bld = newBuf(true);
+const texShop = makeTex(256, 128, (g, w, h) => {
+  g.fillStyle = '#2a2e36'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 3; i++) {
+    const x = i * (w / 3);
+    g.fillStyle = SHOPS[(i * 2 + 1) % SHOPS.length];
+    g.fillRect(x + 2, 2, w / 3 - 4, h * 0.14);
+    g.fillStyle = 'rgba(14,16,22,.88)';
+    g.fillRect(x + 6, h * 0.18, w / 3 - 12, h * 0.6);
+    g.fillStyle = 'rgba(255,214,150,.5)';
+    g.fillRect(x + 10, h * 0.24, w / 3 - 20, h * 0.42);
+    g.fillStyle = 'rgba(20,22,28,.7)';
+    g.fillRect(x + w / 6 - 2, h * 0.18, 4, h * 0.6);
+  }
+  g.fillStyle = 'rgba(255,255,255,.06)'; g.fillRect(0, h * 0.9, w, h * 0.1);
+});
+const texShopEmi = makeTex(256, 128, (g, w, h) => {
+  g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 3; i++) {
+    const x = i * (w / 3);
+    g.fillStyle = 'rgba(255,206,140,.75)';
+    g.fillRect(x + 10, h * 0.26, w / 3 - 20, h * 0.3);
+  }
+});
+const B_bld = [newBuf(true), newBuf(true), newBuf(true)];
+const B_shop = newBuf(true);
+const B_roof = newBuf(true);
+const tankPos = [];
 const _c = new THREE.Color();
-function addBuilding(cx, cz, w, d, h, ang, hex, collide) {
-  const c = Math.cos(ang), s = Math.sin(ang);
-  const P = (lx, lz) => ({ x: cx + lx * c - lz * s, z: cz + lx * s + lz * c });
+const PLAIN_UV = [[0.9, 0.9], [0.99, 0.9], [0.99, 0.99], [0.9, 0.99]];
+
+function addBuilding(cx, cz, w, d, h, ang, hex, collide, faceN) {
+  const c = Math.cos(ang), sn = Math.sin(ang);
+  const P = (lx, lz) => ({ x: cx + lx * c - lz * sn, z: cz + lx * sn + lz * c });
   const hw = w / 2, hd = d / 2;
   const A = P(-hw, -hd), Bp = P(hw, -hd), C = P(hw, hd), D = P(-hw, hd);
-  const col = _c.setHex(hex).multiplyScalar(rand(0.86, 1.06)).clone();
+  const col = _c.setHex(hex).multiplyScalar(rand(0.86, 1.08)).clone();
+  const v = Math.abs(Math.round(cx * 7 + cz * 13)) % 3;
+  const B = B_bld[v];
   const y1 = h, y0 = 0;
   const uw = Math.max(1, Math.round(w / 3.4)), ud = Math.max(1, Math.round(d / 3.4));
   const V = (p, y) => ({ x: p.x, y, z: p.z });
-  const n1 = { x: -s, y: 0, z: c }, n2 = { x: c, y: 0, z: s };
-  addQuad(B_bld, V(A, y0), V(Bp, y0), V(Bp, y1), V(A, y1), [[0, 0], [uw, 0], [uw, 1], [0, 1]], { x: -n1.x, y: 0, z: -n1.z }, col);
-  addQuad(B_bld, V(Bp, y0), V(C, y0), V(C, y1), V(Bp, y1), [[0, 0], [ud, 0], [ud, 1], [0, 1]], n2, col);
-  addQuad(B_bld, V(C, y0), V(D, y0), V(D, y1), V(C, y1), [[0, 0], [uw, 0], [uw, 1], [0, 1]], n1, col);
-  addQuad(B_bld, V(D, y0), V(A, y0), V(A, y1), V(D, y1), [[0, 0], [ud, 0], [ud, 1], [0, 1]], { x: -n2.x, y: 0, z: -n2.z }, col);
-  addQuad(B_bld, V(A, y1), V(Bp, y1), V(C, y1), V(D, y1), [[0.9, 0.9], [0.99, 0.9], [0.99, 0.99], [0.9, 0.99]], UP, col.clone().multiplyScalar(0.8));
+  const n1 = { x: -sn, y: 0, z: c }, n2 = { x: c, y: 0, z: sn };
+  const SHOP_H = Math.min(3.4, h * 0.45);
+  const vh = Math.max(1, Math.round((h - SHOP_H) / 3.2));
+  const wall = (p0, p1, n, width) => {
+    const us = Math.max(1, width / 3.4);
+    addQuad(B_shop, V(p0, 0), V(p1, 0), V(p1, SHOP_H), V(p0, SHOP_H), [[0, 0], [us, 0], [us, 1], [0, 1]], n, col);
+    const uu = Math.max(1, width / 3.6);
+    addQuad(B, V(p0, SHOP_H), V(p1, SHOP_H), V(p1, h), V(p0, h), [[0, 0], [uu, 0], [uu, vh], [0, vh]], n, col);
+  };
+  wall(A, Bp, { x: -n1.x, y: 0, z: -n1.z }, w);
+  wall(Bp, C, n2, d);
+  wall(C, D, n1, w);
+  wall(D, A, { x: -n2.x, y: 0, z: -n2.z }, d);
+  addQuad(B_roof, V(A, y1), V(Bp, y1), V(C, y1), V(D, y1), PLAIN_UV, UP, col.clone().multiplyScalar(0.72));
+
+  /* balconies on the face that looks at the street */
+  if (faceN && h > 7) {
+    const fn = [{ x: sn, z: -c }, { x: c, z: sn }, { x: -sn, z: c }, { x: -c, z: -sn }];
+    const edges = [[A, Bp], [Bp, C], [C, D], [D, A]];
+    let bi = 0, bd = -2;
+    for (let i = 0; i < 4; i++) {
+      const dd = fn[i].x * faceN.x + fn[i].z * faceN.z;
+      if (dd > bd) { bd = dd; bi = i; }
+    }
+    const p0 = edges[bi][0], p1 = edges[bi][1], nn = fn[bi];
+    const bcol = col.clone().multiplyScalar(0.88);
+    for (let y = 3.9; y < h - 1.6; y += 3.1) {
+      if (Math.random() < 0.42) continue;
+      const t0 = 0.16, t1 = 0.84, out = 0.8;
+      const q0 = { x: p0.x + (p1.x - p0.x) * t0, z: p0.z + (p1.z - p0.z) * t0 };
+      const q1 = { x: p0.x + (p1.x - p0.x) * t1, z: p0.z + (p1.z - p0.z) * t1 };
+      const e0 = { x: q0.x + nn.x * out, z: q0.z + nn.z * out };
+      const e1 = { x: q1.x + nn.x * out, z: q1.z + nn.z * out };
+      addQuad(B, { x: q0.x, y: y + 0.14, z: q0.z }, { x: q1.x, y: y + 0.14, z: q1.z },
+        { x: e1.x, y: y + 0.14, z: e1.z }, { x: e0.x, y: y + 0.14, z: e0.z }, PLAIN_UV, UP, bcol);
+      addQuad(B, { x: e0.x, y: y + 0.14, z: e0.z }, { x: e1.x, y: y + 0.14, z: e1.z },
+        { x: e1.x, y: y + 0.62, z: e1.z }, { x: e0.x, y: y + 0.62, z: e0.z }, PLAIN_UV, nn, bcol.clone().multiplyScalar(0.92));
+    }
+  }
+  if (Math.random() < 0.6 && h > 8) {
+    tankPos.push({ x: cx + rand(-hw * 0.5, hw * 0.5), z: cz + rand(-hd * 0.5, hd * 0.5), y: h + 0.75, r: rand(0.75, 1.05) });
+  }
   if (collide !== false) {
-    const o = { x: cx, z: cz, hw, hd, cos: c, sin: s, h };
+    const o = { x: cx, z: cz, hw, hd, cos: c, sin: sn, h };
     obbs.push(o); bAdd(o);
   }
 }
 
 const placed = [];
-function placeBuilding(cx, cz, w, d, h, ang) {
+function placeBuilding(cx, cz, w, d, h, ang, faceN) {
   for (const o of bNear(cx, cz, 26)) {
-    if (Math.hypot(o.x - cx, o.z - cz) < (Math.max(o.hw, o.hd) + Math.max(w, d)) * 0.62) return false;
+    if (Math.hypot(o.x - cx, o.z - cz) < (Math.max(o.hw, o.hd) + Math.max(w, d)) * 0.6) return false;
   }
   const cs = Math.cos(ang), sn = Math.sin(ang);
   for (const [lx, lz] of [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]]) {
@@ -438,50 +511,84 @@ function placeBuilding(cx, cz, w, d, h, ang) {
     const nr = nearestRoad(px, pz, 60);
     if (nr && nr.edge < 0.2) return false;
   }
-  addBuilding(cx, cz, w, d, h, ang, pick(WALLS_OK), true);
-  if (Math.random() < 0.45) {
-    const sw2 = w * rand(0.3, 0.55), sd2 = d * rand(0.3, 0.55);
-    addBuilding(cx + rand(-w * 0.2, w * 0.2), cz + rand(-d * 0.2, d * 0.2), sw2, sd2, h + rand(1.6, 3.4), ang, pick(WALLS_OK), false);
+  addBuilding(cx, cz, w, d, h, ang, pick(WALLS_OK), true, faceN);
+  if (Math.random() < 0.4) {
+    const sw2 = w * rand(0.28, 0.5), sd2 = d * rand(0.28, 0.5);
+    addBuilding(cx + rand(-w * 0.18, w * 0.18), cz + rand(-d * 0.18, d * 0.18), sw2, sd2, h + rand(1.4, 3.2), ang, pick(WALLS_OK), false, null);
   }
   placed.push(1);
   return true;
 }
 
+const ARCH = [
+  { p: 0.32, ww: [13, 21], dd: [9, 13], hh: [6, 9] },
+  { p: 0.34, ww: [9, 15], dd: [9, 14], hh: [11, 17] },
+  { p: 0.20, ww: [5, 8], dd: [8, 12], hh: [8, 16] },
+  { p: 0.14, ww: [15, 23], dd: [10, 16], hh: [17, 25] }
+];
+function pickArch() {
+  let r = Math.random(), acc = 0;
+  for (const a of ARCH) { acc += a.p; if (r <= acc) return a; }
+  return ARCH[0];
+}
+
 for (const L of LINES) {
   if (L.cls === 'footway') continue;
   const half = L.w / 2;
-  let run = 0;
   for (let i = 0; i < L.pts.length - 1; i++) {
     const a = L.pts[i], b = L.pts[i + 1];
     const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-    if (segLen < 6) { run += segLen; continue; }
-    const ang = Math.atan2(b.z - a.z, b.x - a.x);
+    if (segLen < 6) continue;
+    const ang = Math.atan2(b.x - a.x, b.z - a.z);
     const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
-    const step = 13;
+    const step = 12;
     const n = Math.max(1, Math.floor(segLen / step));
     for (let k = 0; k < n; k++) {
       const t = (k + 0.5) / n;
       const px = lerp(a.x, b.x, t), pz = lerp(a.z, b.z, t);
       for (const side of [1, -1]) {
-        if (Math.random() < 0.12) continue;
-        const d = rand(9, 15), w = rand(9, 17);
-        const off = half + 3.2 + d / 2 + 0.4;
+        if (Math.random() < 0.1) continue;
+        const arch = pickArch();
+        const d = rand(arch.dd[0], arch.dd[1]);
+        const w = rand(arch.ww[0], arch.ww[1]);
+        const off = half + 3.2 + d / 2 + rand(0.2, 2.0);
         const cx = px + nx * side * off, cz = pz + nz * side * off;
         const dc = Math.hypot(cx, cz) / 520;
-        const h = clamp(rand(6.5, 13) + (1 - clamp(dc, 0, 1)) * 8, 6.5, 22);
-        placeBuilding(cx, cz, w, d, h, ang);
+        const h = clamp(rand(arch.hh[0], arch.hh[1]) * (1 + (1 - clamp(dc, 0, 1)) * 0.18), 5.5, 27);
+        placeBuilding(cx, cz, w, d, h, ang, { x: -nx * side, z: -nz * side });
       }
     }
-    run += segLen;
   }
 }
 
-let matWindowEmissive = new THREE.MeshStandardMaterial({
-  map: texFacade, emissiveMap: texEmissive, emissive: new THREE.Color(0xffc98a),
+const bldMats = FACADES.map((f) => new THREE.MeshStandardMaterial({
+  map: f.map, emissiveMap: f.emi, emissive: new THREE.Color(0xffc98a),
   emissiveIntensity: 1.1, vertexColors: true, roughness: 0.92, metalness: 0.0, side: THREE.DoubleSide
+}));
+for (let i = 0; i < 3; i++) scene.add(new THREE.Mesh(toGeom(B_bld[i]), bldMats[i]));
+const shopMat = new THREE.MeshStandardMaterial({
+  map: texShop, emissiveMap: texShopEmi, emissive: new THREE.Color(0xffc98a),
+  emissiveIntensity: 0.55, vertexColors: true, roughness: 0.7, metalness: 0.1, side: THREE.DoubleSide
 });
-const bldMesh = new THREE.Mesh(toGeom(B_bld), matWindowEmissive);
-scene.add(bldMesh);
+scene.add(new THREE.Mesh(toGeom(B_shop), shopMat));
+const roofMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, color: 0x9d968a });
+scene.add(new THREE.Mesh(toGeom(B_roof), roofMat));
+
+/* rooftop water tanks */
+if (tankPos.length) {
+  const tankGeo = new THREE.CylinderGeometry(1, 1, 1, 8);
+  const tankMesh = new THREE.InstancedMesh(tankGeo, new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.8 }), tankPos.length);
+  const dm = new THREE.Object3D();
+  tankPos.forEach((t, i) => {
+    dm.position.set(t.x, t.y, t.z);
+    dm.scale.set(t.r, 1.5, t.r);
+    dm.rotation.set(0, Math.random() * TAU, 0);
+    dm.updateMatrix();
+    tankMesh.setMatrixAt(i, dm.matrix);
+  });
+  tankMesh.instanceMatrix.needsUpdate = true;
+  scene.add(tankMesh);
+}
 
 /* ------------------------------------------------------------------ lamps, palms, kiosks */
 const B_pole = newBuf(false), B_bulb = newBuf(false), B_trunk = newBuf(false), B_leaf = newBuf(false);
@@ -881,7 +988,7 @@ function updatePlayer(dt) {
 
   const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
   const grip = clamp(Math.abs(player.speed) / 3.2, 0, 1) * (1 - 0.42 * clamp(Math.abs(player.speed) / maxSp, 0, 1));
-  player.ang += turn * SET.steering * 1.55 * grip * dt * (player.speed < 0 ? -1 : 1);
+  player.ang -= turn * SET.steering * 1.55 * grip * dt * (player.speed < 0 ? -1 : 1);
 
   const fx = Math.sin(player.ang), fz = Math.cos(player.ang);
   player.x += fx * player.speed * dt;
