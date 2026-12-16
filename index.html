@@ -76,7 +76,9 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
         <option value="night">ليل</option>
       </select>
     </div>
+    <div class="srow"><span>ضباب خفيف</span><input type="checkbox" id="s-fog"></div>
     <div class="srow"><span>الصوت</span><input type="checkbox" id="s-sound"></div>
+    <div class="srow"><span>المؤثرات الصوتية (بوق وتنبيهات)</span><input type="checkbox" id="s-sfx"></div>
     <div class="srow"><span>أقصى سرعة (كم/س)</span><input type="range" id="s-topSpeed" min="30" max="90" step="5"><b class="sv"></b></div>
     <div class="srow"><span>خفة الدركسيون</span><input type="range" id="s-steering" min="0.6" max="2" step="0.05"><b class="sv"></b></div>
     <div class="srow"><span>مساعد الطريق (بيلف لوحده)</span><input type="checkbox" id="s-assist"></div>
@@ -132,11 +134,15 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
     <p class="lead" id="overtext">الراكب زهق ونزل. جرّب تاني.</p>
     <div class="score"><span id="overmoney">0</span> ج</div>
     <div class="best"><span id="overlabel">مشاوير:</span> <span id="overfares">0</span></div>
+    <div class="best" id="overbestrow">أحسن مشوار: <span id="overbest">0</span> ج</div>
+    <div class="best" id="overtimerow">الوقت: <span id="overtime">0:00</span></div>
     <button id="again" class="big">تاني</button>
   </div>
 </div>
 
 <script src="streets.js"></script>
+<script src="road-graph.js"></script>
+<script src="destinations.js"></script>
 <script type="module" src="game3.js"></script>
 </body>
 </html>

@@ -11,11 +11,11 @@ const TAU = Math.PI * 2;
 const SET_DEFAULTS = {
   camHeight: 4.2, camDist: 9.4, camFov: 71,
   traffic: 10, pedCount: 20, peds: true,
-  tod: 'dusk', sound: true,
+  tod: 'dusk', sound: true, sfx: true, fog: false,
   topSpeed: 45, steering: 1.0, difficulty: 'easy', mode: 'fare',
   musicVol: 0.55, musicOn: true,
   quality: 'high', plTrack: 0, plShuffle: false,
-  assist: false
+  assist: false, mmCollapsed: false
 };
 /* Settings key bumped to v2 (Phase 7: quality + playlist prefs added).
    Old v1 saves migrate in: read v1 if v2 is absent, then save as v2. */
@@ -36,6 +36,11 @@ if (SET.quality !== 'low' && SET.quality !== 'high') SET.quality = 'high';
 if (typeof SET.plTrack !== 'number' || !isFinite(SET.plTrack)) SET.plTrack = 0;
 SET.plShuffle = !!SET.plShuffle;
 SET.assist = !!SET.assist;
+SET.mmCollapsed = !!SET.mmCollapsed;
+/* Phase 6: effects toggle defaults ON for old saves (only an explicit
+   false turns effects off); fog defaults off. */
+SET.sfx = SET.sfx !== false;
+SET.fog = !!SET.fog;
 
 /* Difficulty presets (Phase 2). Easy bundles the gentler values; normal is
    the pre-Phase-2 behaviour; hard is tighter + faster. SET.topSpeed stays the
@@ -56,13 +61,21 @@ if (!MODES.includes(SET.mode)) SET.mode = 'fare';
    CHASE_SURVIVE seconds; a police car within CHASE_CATCH_DIST for
    CHASE_CATCH_TIME seconds ends the run. */
 const RUSH_FARES = 5, CHASE_SURVIVE = 90, CHASE_CATCH_DIST = 3, CHASE_CATCH_TIME = 2;
-/* Rush hour forces heavy traffic regardless of the slider (max 20 = cars[] size). */
-function effTraffic() { return SET.mode === 'rush' ? 20 : clamp(Math.round(SET.traffic), 0, 22); }
+/* Rush hour forces heavy traffic regardless of the slider (max 20 = cars[] size).
+   Phase 7 — low quality halves the moving crowd on top of the renderer's
+   antialias/pixelRatio cut, so the option is measurable: defaults go
+   10 cars / 20 peds -> 5 / 10. Rush stays heavy (20 -> 14). */
+function effTraffic() {
+  if (SET.mode === 'rush') return QUALITY_HIGH ? 20 : 14;
+  return clamp(Math.round(SET.traffic * (QUALITY_HIGH ? 1 : 0.5)), 0, 22);
+}
+function effPeds() { return SET.peds ? clamp(Math.round(SET.pedCount * (QUALITY_HIGH ? 1 : 0.5)), 0, PED_N) : 0; }
 
 /* ------------------------------------------------------------------ renderer */
 const canvas = $('game');
-/* Graphics quality (Phase 7): 'high' = antialias + pixelRatio up to 2,
-   'low' = no antialias + pixelRatio 1. Set in the dashboard; applies on
+/* Graphics quality (Phase 7): 'high' = antialias + pixelRatio up to 2 +
+   full traffic/peds, 'low' = no antialias + pixelRatio 1 + half traffic/
+   peds (see effTraffic/effPeds). Set in the dashboard; applies on
    reload (recreating the renderer mid-run is risky, so no live switch). */
 const QUALITY_HIGH = SET.quality !== 'low';
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: QUALITY_HIGH, powerPreference: 'high-performance' });
@@ -171,7 +184,16 @@ function drawFacade(g, w, h, plan) {
     g.fillStyle = plan.shopCols[(i * 3 + 1) % plan.shopCols.length];
     g.fillRect(x + 2, sy + 2, w / 4 - 4, h * 0.055);
     g.fillStyle = '#f5efdf'; g.font = 'bold 13px sans-serif'; g.textAlign = 'center';
-    g.fillText(plan.signWords[(i + plan.cols) % plan.signWords.length], x + w / 8, sy + h * 0.048);
+    /* Phase 4 — sign text is drawn mirrored: the building-face quads map
+       texture-u in the opposite direction from a standard box (u increases
+       toward the viewer's left on every face — the opposite of
+       BoxGeometry), so unmirrored text reads backwards on the wall.
+       Drawing it mirrored here un-mirrors it on the facade. Windows,
+       awnings and strips are symmetric, so only the text needs this. */
+    const _tx = x + w / 8, _ty = sy + h * 0.048;
+    g.save(); g.translate(2 * _tx, 0); g.scale(-1, 1);
+    g.fillText(plan.signWords[(i + plan.cols) % plan.signWords.length], _tx, _ty);
+    g.restore();
     if (plan.awning) {
       for (let s = 0; s < 6; s++) { g.fillStyle = s % 2 ? '#e8e2d2' : '#7a3f3a'; g.fillRect(x + 3 + s * (w / 24), sy + h * 0.058, w / 24, h * 0.045); }
     }
@@ -259,6 +281,14 @@ function applyTod() {
   renderer.toneMappingExposure = S.exp;
   if (matLampBulb) matLampBulb.color.setHex(S.lamp > 0.2 ? 0xffd9a0 : 0xbfc4cc);
   if (matWindowEmissive) for (const m of matWindowEmissive) m.emissiveIntensity = SET.tod === 'day' ? 0.25 : 1.15;
+  applyFog();
+}
+
+/* Phase 6 — optional light fog (weather variant): reuses the tod fog colour,
+   only pulls the fog planes in. Normal: 80–430 m; foggy: 25–200 m. */
+function applyFog() {
+  if (SET.fog) { scene.fog.near = 25; scene.fog.far = 200; }
+  else { scene.fog.near = 80; scene.fog.far = 430; }
 }
 
 /* ------------------------------------------------------------------ street data */
@@ -274,14 +304,15 @@ for (const st of STREETS) {
     const pts = line.map((p) => ({ x: p[0], z: p[1] }));   // streets.js is already in metres
     LINES.push({ pts, w, name: st.n, cls: st.c });
     for (let i = 0; i < pts.length - 1; i++) {
-      segs.push({ x1: pts[i].x, z1: pts[i].z, x2: pts[i + 1].x, z2: pts[i + 1].z, w, name: st.n, cls: st.c });
+      /* Phase 5 — li/si let later passes map a street segment back to its
+         line and distance along it (intersection crossing points). */
+      segs.push({ x1: pts[i].x, z1: pts[i].z, x2: pts[i + 1].x, z2: pts[i + 1].z, w, name: st.n, cls: st.c, li: LINES.length - 1, si: i });
     }
   }
 }
 
 const SCELL = 70;
-const segGrid = new Map();
-for (let i = 0; i < segs.length; i++) {
+const segGrid = new Map();for (let i = 0; i < segs.length; i++) {
   const s = segs[i];
   const x0 = Math.floor((Math.min(s.x1, s.x2) - s.w) / SCELL), x1 = Math.floor((Math.max(s.x1, s.x2) + s.w) / SCELL);
   const z0 = Math.floor((Math.min(s.z1, s.z2) - s.w) / SCELL), z1 = Math.floor((Math.max(s.z1, s.z2) + s.w) / SCELL);
@@ -292,6 +323,12 @@ for (let i = 0; i < segs.length; i++) {
     a.push(i);
   }
 }
+
+/* Phase 5 — marked crossing points per street line: [{d, kind}] sorted by
+   distance along the line. Zebra crossings are recorded in the road build
+   below; intersection points are added after the road graph is built.
+   Peds cross the road only at these points. */
+const crossD = LINES.map(() => []);
 
 function segDist(px, pz, s) {
   const dx = s.x2 - s.x1, dz = s.z2 - s.z1;
@@ -339,6 +376,20 @@ function nearestNamedStreet(px, pz, radius) {
     }
   }
   return bestD <= rad ? best : '';
+}
+
+/* Phase 3 — destinations layer (destinations.js): nearest listed place to a
+   point, within radius. Returns the entry or null. Place names live in that
+   file only — never in the street geometry. */
+function nearestDestination(px, pz, radius) {
+  if (typeof DESTINATIONS === 'undefined') return null;
+  const rad = radius || 120;
+  let best = null, bestD = rad;
+  for (const d of DESTINATIONS) {
+    const dd = Math.hypot(d.x - px, d.z - pz);
+    if (dd < bestD) { bestD = dd; best = d; }
+  }
+  return best;
 }
 
 function offsetPoly(pts, d) {
@@ -399,7 +450,8 @@ scene.add(ground);
    sidewalk blended into the road. */
 const SIDEWALK_Y = 0.28;
 const B_asphalt = newBuf(false), B_walk = newBuf(false), B_kerb = newBuf(false), B_dash = newBuf(false);
-for (const L of LINES) {
+for (let li = 0; li < LINES.length; li++) {
+  const L = LINES[li];
   const hw = L.w / 2;
   const iL = offsetPoly(L.pts, hw), iR = offsetPoly(L.pts, -hw);
   const oL = offsetPoly(L.pts, hw + 3.2), oR = offsetPoly(L.pts, -hw - 3.2);
@@ -453,6 +505,31 @@ for (const L of LINES) {
           { x: p1.x - nx, y: 0.235, z: p1.z - nz }, { x: p0.x - nx, y: 0.235, z: p0.z - nz },
           [[0, 0], [1, 0], [1, 1], [0, 1]], UP, null);
       }
+      /* Phase 4 — zebra crossings on major streets (w >= 15), one every
+         ~260 m: 4 white bars across the road, same merged dash buffer. */
+      if (L.w >= 15) {
+        const run0 = run - segLen;
+        const dx = (b.x - a.x) / segLen, dz = (b.z - a.z) / segLen;
+        const nx2 = -dz, nz2 = dx;
+        for (let k = Math.max(1, Math.ceil(run0 / 260)); k * 260 <= run; k++) {
+          /* Phase 5 — record the zebra as a marked crossing point on this
+             line (distance along the line, for the peds). */
+          if (k * 260 > run0) crossD[li].push({ d: k * 260, kind: 'zebra' });
+          const tc = (k * 260 - run0) / segLen;
+          for (const dm of [-1.65, -0.55, 0.55, 1.65]) {
+            const t = tc + dm / segLen;
+            if (t < 0.02 || t > 0.98) continue;
+            const cxp = lerp(a.x, b.x, t), czp = lerp(a.z, b.z, t);
+            const hl = hw - 0.8, hw2 = 0.28;
+            addQuad(B_dash,
+              { x: cxp - nx2 * hl - dx * hw2, y: 0.235, z: czp - nz2 * hl - dz * hw2 },
+              { x: cxp + nx2 * hl - dx * hw2, y: 0.235, z: czp + nz2 * hl - dz * hw2 },
+              { x: cxp + nx2 * hl + dx * hw2, y: 0.235, z: czp + nz2 * hl + dz * hw2 },
+              { x: cxp - nx2 * hl + dx * hw2, y: 0.235, z: czp - nz2 * hl + dz * hw2 },
+              [[0, 0], [1, 0], [1, 1], [0, 1]], UP, null);
+          }
+        }
+      }
     }
   }
 }
@@ -479,8 +556,13 @@ function bAdd(o) {
   if (!a) bGrid.set(k, (a = []));
   a.push(o);
 }
+/* Phase 7 — scratch result: every caller consumes the list synchronously
+   (no nested bNear, nothing retains it), so reuse one array instead of
+   allocating ~13 arrays per frame from camClear + the collision push. */
+const _bNearOut = [];
 function bNear(x, z, r) {
-  const out = [];
+  const out = _bNearOut;
+  out.length = 0;
   const x0 = Math.floor((x - r) / BCELL), x1 = Math.floor((x + r) / BCELL);
   const z0 = Math.floor((z - r) / BCELL), z1 = Math.floor((z + r) / BCELL);
   for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) {
@@ -513,7 +595,7 @@ function addBox(B, cx, cz, w, h, d, ang, y0, col) {
   addQuad(B, V(D, y0), V(A, y0), V(A, y1), V(D, y1), UV_PLAIN, { x: -n2.x, y: 0, z: -n2.z }, col);
   addQuad(B, V(A, y1), V(Bp, y1), V(C, y1), V(D, y1), UV_PLAIN, UP, col.clone().multiplyScalar(0.85));
 }
-function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN) {
+function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN, zone) {
   const B = B_bld[vi || 0];
   const c = Math.cos(ang), s = Math.sin(ang);
   const P = (lx, lz) => ({ x: cx + lx * c - lz * s, z: cz + lx * s + lz * c });
@@ -548,6 +630,19 @@ function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN) {
     const ac = P(0, -(hd + 0.5));
     addBox(B, ac.x, ac.z, w * 0.8, 0.16, 1.0, ang, 3.3, new THREE.Color(0x7a3f3a));
   }
+  /* Phase 4 — factory sheds: a raised monitor roof + a brick chimney on
+     some textile-belt buildings (main buildings only, not the rooftop
+     add-ons). */
+  if (zone === 'fact' && collide !== false) {
+    const r3 = hash01(cx + 6.3, cz - 1.9);
+    if (r3 < 0.5) addBox(B, cx, cz, w * 0.45, 1.1, d * 0.85, ang, h, new THREE.Color(0x6f6a62));
+    if (r3 > 0.65) {
+      const chH = rand(9, 15);
+      const chx = cx + (hash01(cx + 4.4, cz) - 0.5) * w * 0.5, chz = cz + (hash01(cx, cz - 6.6) - 0.5) * d * 0.5;
+      addBox(B, chx, chz, 1.3, chH, 1.3, ang, h, new THREE.Color(0x7a4a38));
+      addBox(B, chx, chz, 1.7, 0.4, 1.7, ang, h + chH, new THREE.Color(0x5d3a2c));
+    }
+  }
   if (collide !== false) {
     const o = { x: cx, z: cz, hw, hd, cos: c, sin: s, h };
     obbs.push(o); bAdd(o);
@@ -555,7 +650,7 @@ function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN) {
 }
 
 const placed = [];
-function placeBuilding(cx, cz, w, d, h, ang, faceN) {
+function placeBuilding(cx, cz, w, d, h, ang, faceN, zone) {
   for (const o of bNear(cx, cz, 26)) {
     if (Math.hypot(o.x - cx, o.z - cz) < (Math.max(o.hw, o.hd) + Math.max(w, d)) * 0.6) return false;
   }
@@ -563,11 +658,20 @@ function placeBuilding(cx, cz, w, d, h, ang, faceN) {
      checks — the old 4-call version cost ~4.4 s on the 458 km network. */
   const nr = nearestRoad(cx, cz, 60);
   if (nr && nr.edge < Math.max(w, d) / 2 + 0.5) return false;
-  const vi = Math.floor(hash01(cx, cz) * FACADE_VARIANTS.length) % FACADE_VARIANTS.length;
-  addBuilding(cx, cz, w, d, h, ang, pick(WALLS_OK), true, vi, faceN);
+  /* Phase 4 — district variety: facade variant + palette follow the zone
+     (commercial = shop-heavy awnings/shutters, factory = plain, residential
+     = plain whitewash). */
+  const zr = hash01(cx + 1.1, cz + 2.2);
+  let vi;
+  if (zone === 'comm') vi = zr < 0.6 ? 1 : 3;
+  else if (zone === 'fact') vi = zr < 0.5 ? 0 : 2;
+  else if (zone === 'res') vi = 0;
+  else vi = Math.floor(hash01(cx, cz) * FACADE_VARIANTS.length) % FACADE_VARIANTS.length;
+  const cols = ZONE_COLS[zone] || WALLS_OK;
+  addBuilding(cx, cz, w, d, h, ang, pick(cols), true, vi, faceN, zone);
   if (Math.random() < 0.35) {
     const sw2 = w * rand(0.3, 0.55), sd2 = d * rand(0.3, 0.55);
-    addBuilding(cx + rand(-w * 0.2, w * 0.2), cz + rand(-d * 0.2, d * 0.2), sw2, sd2, h + rand(1.6, 3.4), ang, pick(WALLS_OK), false, vi, faceN);
+    addBuilding(cx + rand(-w * 0.2, w * 0.2), cz + rand(-d * 0.2, d * 0.2), sw2, sd2, h + rand(1.6, 3.4), ang, pick(cols), false, vi, faceN, zone);
   }
   placed.push(1);
   return true;
@@ -597,6 +701,25 @@ function inClearRect(x, z) {
   return false;
 }
 
+/* Phase 4 — district variety (cheap, keyed off map zones, no new geometry
+   systems): the commercial spine around Moheb / Shoukry El-Qawatli reads
+   taller with shop-heavy facades; the textile belt by the stadium / clock
+   tower reads low with factory sheds + chimneys; the residential south
+   reads as low 2-storey whitewash houses. Everything else stays generic. */
+function zoneAt(x, z) {
+  if (x > 120 && x < 850 && z > 850 && z < 1750) return 'fact';   // stadium / clock-tower textile belt
+  if ((x > -200 && x < 500 && z > -1450 && z < -250) ||           // Moheb / Qawatli spine
+      (x > -150 && x < 400 && z > -150 && z < 450)) return 'comm'; // centre / Talaat Harb
+  if (z > 1500) return 'res';                                     // southern residential
+  return 'gen';
+}
+const ZONE_COLS = {
+  comm: [0xd7c6a8, 0xc9a06a, 0xbda98c, 0xe0d2b8, 0x9fb4b8, 0x8fa8a0, 0xc8b090, 0xa8b8c8],
+  fact: [0x9a8f80, 0x8a7a6a, 0x7a7a72, 0x8a5a44, 0xa89a88, 0x6f6a62],
+  res: [0xe8e4da, 0xdcd4c2, 0xe0d2b8, 0xd2c4ae, 0xcdb9a0, 0xefe8da],
+  gen: WALLS_OK
+};
+
 for (const L of LINES) {
   if (L.cls === 'footway') continue;
   const half = L.w / 2;
@@ -617,10 +740,16 @@ for (const L of LINES) {
         const off = half + 3.2 + d / 2 + 0.4;
         const cx = px + nx * side * off, cz = pz + nz * side * off;
         if (inClearRect(cx, cz)) continue;
-        /* height classes: 2-storey houses mixed between the towers */
+        /* Phase 4 — height classes by district: commercial towers, low
+           factory sheds, low 2-storey houses in the residential south. */
+        const zone = zoneAt(cx, cz);
         const hr = hash01(cx + 11.7, cz - 4.4);
-        const h = hr < 0.30 ? rand(6.5, 8.5) : hr < 0.75 ? rand(9, 14) : rand(15, 24);
-        placeBuilding(cx, cz, w, d, h, ang, { x: -nx * side, z: -nz * side });
+        let h;
+        if (zone === 'comm') h = hr < 0.2 ? rand(9, 13) : hr < 0.6 ? rand(13, 19) : rand(19, 26);
+        else if (zone === 'fact') h = rand(5, 8.5);
+        else if (zone === 'res') h = rand(6.5, 9.5);
+        else h = hr < 0.30 ? rand(6.5, 8.5) : hr < 0.75 ? rand(9, 14) : rand(15, 24);
+        placeBuilding(cx, cz, w, d, h, ang, { x: -nx * side, z: -nz * side }, zone);
       }
     }
   }
@@ -656,7 +785,12 @@ function addPalm(x, z) {
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * TAU + rand(-0.2, 0.2);
     const ex = x + Math.cos(a) * R, ez = z + Math.sin(a) * R;
-    addQuad(B_leaf, { x: x, y: h + 0.5, z: z }, { x: ex, y: h - 0.55, z: ez }, { x: ex * 0.98 + 0.2, y: h - 0.95, z: ez }, { x: x, y: h + 0.1, z: z }, [[0, 0], [1, 0], [1, 1], [0, 1]], UP, null);
+    /* Phase 4 fix — the old third vertex was `ex * 0.98 + 0.2`: ex is an
+       ABSOLUTE world x, so far from the origin the leaf quad stretched
+       tens of metres and read as giant green slabs across the road
+       (visible on the ring road). The tip is now offset sideways by a
+       small local amount instead. */
+    addQuad(B_leaf, { x: x, y: h + 0.5, z: z }, { x: ex, y: h - 0.55, z: ez }, { x: ex - Math.sin(a) * 0.35, y: h - 0.95, z: ez + Math.cos(a) * 0.35 }, { x: x, y: h + 0.1, z: z }, [[0, 0], [1, 0], [1, 1], [0, 1]], UP, null);
   }
 }
 
@@ -689,14 +823,145 @@ scene.add(new THREE.Mesh(toGeom(B_bulb), matLampBulb));
 scene.add(new THREE.Mesh(toGeom(B_trunk), new THREE.MeshStandardMaterial({ color: 0x6b5236, roughness: 1 })));
 scene.add(new THREE.Mesh(toGeom(B_leaf), new THREE.MeshStandardMaterial({ color: 0x2f6b3c, roughness: 1, side: THREE.DoubleSide })));
 
+/* ------------------------------------------------------------------ street-life props (Phase 4)
+   All merged — one buffer per family, no per-prop meshes. Counts are
+   modest on purpose: bumps ~120, kiosks ~16, cables on 2 main streets. */
+const DUMMY_COL = new THREE.Color(0xffffff); /* addBox needs a colour even when the buffer has no colour attribute */
+const B_bump = newBuf(false), B_kiosk = newBuf(true), B_upole = newBuf(false);
+
+/* speed bumps: low yellow boxes across residential streets, every ~110 m */
+let bumpN = 0;
+for (const L of LINES) {
+  if (bumpN >= 120) break;
+  if (L.cls !== 'residential' && L.cls !== 'service' && L.cls !== 'unclassified') continue;
+  let run = 0;
+  for (let i = 0; i < L.pts.length - 1; i++) {
+    const a = L.pts[i], b = L.pts[i + 1];
+    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+    if (segLen < 4) { run += segLen; continue; }
+    const ang = Math.atan2(b.x - a.x, b.z - a.z);
+    for (let k = Math.max(1, Math.ceil(run / 110)); k * 110 <= run + segLen && bumpN < 120; k++) {
+      const t = (k * 110 - run) / segLen;
+      addBox(B_bump, lerp(a.x, b.x, t), lerp(a.z, b.z, t), L.w, 0.14, 0.7, ang, 0.21, DUMMY_COL);
+      bumpN++;
+    }
+    run += segLen;
+  }
+}
+scene.add(new THREE.Mesh(toGeom(B_bump), new THREE.MeshStandardMaterial({ color: 0xd8c25a, roughness: 0.9 })));
+
+/* kiosks: small box + awning slab + front valance, on the sidewalk of major
+   streets, with collision so you can't drive through them */
+const KIOSK_COLS = [0x7a3f3a, 0x2f5f4a, 0x3c4f7a, 0x8a6a33];
+const kioskSpots = [];
+let kioskN = 0;
+for (const L of LINES) {
+  if (kioskN >= 16) break;
+  if (L.w < 15) continue;
+  const half = L.w / 2;
+  let run = 0;
+  for (let i = 0; i < L.pts.length - 1; i++) {
+    const a = L.pts[i], b = L.pts[i + 1];
+    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+    if (segLen < 4) { run += segLen; continue; }
+    const ang = Math.atan2(b.x - a.x, b.z - a.z);
+    const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
+    for (let k = Math.max(1, Math.ceil(run / 380)); k * 380 <= run + segLen && kioskN < 16; k++) {
+      const t = (k * 380 - run) / segLen;
+      const side = k % 2 ? 1 : -1;
+      const px = lerp(a.x, b.x, t) + nx * side * (half + 2.1), pz = lerp(a.z, b.z, t) + nz * side * (half + 2.1);
+      if (inClearRect(px, pz)) continue;
+      if (kioskSpots.some((s) => Math.hypot(s.x - px, s.z - pz) < 60)) continue;
+      if (hash01(px + 0.7, pz - 1.3) > 0.55) continue;
+      const bodyCol = new THREE.Color(pick(KIOSK_COLS));
+      addBox(B_kiosk, px, pz, 2.4, 2.3, 1.9, ang, 0.28, bodyCol);
+      const awnCol = new THREE.Color(pick([0xe8e2d2, 0x7a3f3a, 0x2f5f4a]));
+      addBox(B_kiosk, px - nx * side * 0.35, pz - nz * side * 0.35, 2.9, 0.12, 2.5, ang, 2.62, awnCol);
+      addBox(B_kiosk, px - nx * side * 1.55, pz - nz * side * 1.55, 2.9, 0.28, 0.06, ang, 2.36, new THREE.Color(0x2b2b30));
+      const o = { x: px, z: pz, hw: 1.2, hd: 0.95, cos: Math.cos(ang), sin: Math.sin(ang), h: 2.7 };
+      obbs.push(o); bAdd(o);
+      kioskSpots.push({ x: px, z: pz });
+      kioskN++;
+    }
+    run += segLen;
+  }
+}
+scene.add(new THREE.Mesh(toGeom(B_kiosk), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })));
+
+/* overhead cables on two main streets: tall utility poles on both sides
+   with crossarms, + 2 sagging wires per side in one LineSegments */
+function addUPole(x, z, h) {
+  const r = 0.09;
+  addQuad(B_upole, { x: x - r, y: 0, z: z - r }, { x: x + r, y: 0, z: z - r }, { x: x + r, y: h, z: z - r }, { x: x - r, y: h, z: z - r }, [[0, 0], [1, 0], [1, 1], [0, 1]], { x: 0, y: 0, z: -1 }, null);
+  addQuad(B_upole, { x: x + r, y: 0, z: z + r }, { x: x - r, y: 0, z: z + r }, { x: x - r, y: h, z: z + r }, { x: x + r, y: h, z: z + r }, [[0, 0], [1, 0], [1, 1], [0, 1]], { x: 0, y: 0, z: 1 }, null);
+  addQuad(B_upole, { x: x + r, y: 0, z: z - r }, { x: x + r, y: 0, z: z + r }, { x: x + r, y: h, z: z + r }, { x: x + r, y: h, z: z - r }, [[0, 0], [1, 0], [1, 1], [0, 1]], { x: 1, y: 0, z: 0 }, null);
+  addQuad(B_upole, { x: x - r, y: 0, z: z + r }, { x: x - r, y: 0, z: z - r }, { x: x - r, y: h, z: z - r }, { x: x - r, y: h, z: z + r }, [[0, 0], [1, 0], [1, 1], [0, 1]], { x: -1, y: 0, z: 0 }, null);
+}
+const cablePts = [];
+function addCableStreet(name) {
+  for (const L of LINES) {
+    if (L.name !== name) continue;
+    const half = L.w / 2;
+    const sidePoles = { '1': [], '-1': [] };
+    for (let i = 0; i < L.pts.length - 1; i++) {
+      const a = L.pts[i], b = L.pts[i + 1];
+      const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+      if (segLen < 4) continue;
+      const ang = Math.atan2(b.x - a.x, b.z - a.z);
+      const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
+      const n = Math.max(1, Math.floor(segLen / 35));
+      for (let k = 0; k < n; k++) {
+        const t = (k + 0.5) / n;
+        const px = lerp(a.x, b.x, t), pz = lerp(a.z, b.z, t);
+        for (const side of [1, -1]) {
+          const x = px + nx * side * (half + 1.6), z = pz + nz * side * (half + 1.6);
+          addUPole(x, z, 6.5);
+          addBox(B_upole, x, z, 0.14, 0.14, 1.7, ang, 6.35, DUMMY_COL);
+          sidePoles[String(side)].push({ x, z });
+        }
+      }
+    }
+    for (const side of ['1', '-1']) {
+      const arr = sidePoles[side];
+      for (let i = 0; i < arr.length - 1; i++) {
+        const p0 = arr[i], p1 = arr[i + 1];
+        const d = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+        if (d > 60 || d < 5) continue; /* skip gaps between polylines */
+        const px = -(p1.z - p0.z) / d, pz = (p1.x - p0.x) / d;
+        for (const off of [-0.7, 0.7]) {
+          const mx = (p0.x + p1.x) / 2 + px * off, mz = (p0.z + p1.z) / 2 + pz * off;
+          cablePts.push(p0.x + px * off, 6.5, p0.z + pz * off, mx, 6.1, mz);
+          cablePts.push(mx, 6.1, mz, p1.x + px * off, 6.5, p1.z + pz * off);
+        }
+      }
+    }
+  }
+}
+addCableStreet('شارع محب');
+addCableStreet('شارع شكري القوتلي (شارع مدرسة التجارة)');
+scene.add(new THREE.Mesh(toGeom(B_upole), new THREE.MeshStandardMaterial({ color: 0x3a3230, roughness: 0.8 })));
+if (cablePts.length) {
+  const cableGeo = new THREE.BufferGeometry();
+  cableGeo.setAttribute('position', new THREE.Float32BufferAttribute(cablePts, 3));
+  scene.add(new THREE.LineSegments(cableGeo, new THREE.LineBasicMaterial({ color: 0x14141a })));
+}
+
 /* ------------------------------------------------------------------ tuk-tuk */
 const matYellow = new THREE.MeshStandardMaterial({ color: 0xf2c245, roughness: 0.45, metalness: 0.25 });
 const matBlue = new THREE.MeshStandardMaterial({ color: 0x2f6fb0, roughness: 0.5, metalness: 0.2 });
 const matDark = new THREE.MeshStandardMaterial({ color: 0x1e2129, roughness: 0.55, metalness: 0.3 });
 const matGlass = new THREE.MeshStandardMaterial({ color: 0x1b2a38, roughness: 0.15, metalness: 0.6 });
+/* Phase 4 — rear window glass: semi-transparent so the red bench back
+   behind it reads from the chase camera. */
+const matGlassRear = new THREE.MeshStandardMaterial({ color: 0x2a3a48, roughness: 0.12, metalness: 0.5, transparent: true, opacity: 0.5 });
 const matTyre = new THREE.MeshStandardMaterial({ color: 0x14151a, roughness: 0.95 });
 const matHead = new THREE.MeshBasicMaterial({ color: 0xfff0c0 });
-const matTail = new THREE.MeshBasicMaterial({ color: 0xff4b3a });
+/* Phase 2 — brake lights + indicators: dedicated emissive materials so the
+   lights can glow. Dim state = dark lens; lit state = bright emissive.
+   Left/right indicators get separate materials so each side blinks alone. */
+const matBrake = new THREE.MeshStandardMaterial({ color: 0x4a1210, emissive: 0xff2a18, emissiveIntensity: 0.25, roughness: 0.4 });
+const matIndL = new THREE.MeshStandardMaterial({ color: 0x4a3208, emissive: 0xffa726, emissiveIntensity: 0.15, roughness: 0.4 });
+const matIndR = new THREE.MeshStandardMaterial({ color: 0x4a3208, emissive: 0xffa726, emissiveIntensity: 0.15, roughness: 0.4 });
 
 function boxMesh(w, h, d, mat, x, y, z) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -705,7 +970,6 @@ function boxMesh(w, h, d, mat, x, y, z) {
 }
 /* extra shared materials for the remodel (all reused, no per-part materials) */
 const matChrome = new THREE.MeshStandardMaterial({ color: 0xc8ccd4, roughness: 0.25, metalness: 0.8 });
-const matAmber = new THREE.MeshBasicMaterial({ color: 0xffa726 });
 const matShirt = new THREE.MeshStandardMaterial({ color: 0xe6dcc3, roughness: 0.9 });
 const matSkin = new THREE.MeshStandardMaterial({ color: 0x9a7550, roughness: 0.9 });
 const matSeat = new THREE.MeshStandardMaterial({ color: 0x8d2f2f, roughness: 0.9 });
@@ -742,6 +1006,17 @@ const texDecal = makeTex(256, 64, (g, w, h) => {
   g.fillText('المحلة', w / 2, h / 2 + 18);
 });
 const matDecal = new THREE.MeshBasicMaterial({ map: texDecal, transparent: true });
+
+/* Phase 4 — rear number plate: white Egyptian plate, blue border + text
+   (numbers right, letters left, as on a real plate). */
+const texPlate = makeTex(256, 80, (g, w, h) => {
+  g.fillStyle = '#f4f4f0'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = '#1f4fa0'; g.lineWidth = 6; g.strokeRect(3, 3, w - 6, h - 6);
+  g.fillStyle = '#1f4fa0'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold 40px Arial';
+  g.fillText('٣٤٥٦ س م أ', w / 2, h / 2);
+});
+const matPlate = new THREE.MeshBasicMaterial({ map: texPlate });
 
 const tuktuk = new THREE.Group();
 /* --- body shell: blue skirt, yellow waist band, rear cabin (same footprint) --- */
@@ -809,21 +1084,41 @@ tuktuk.add(boxMesh(0.34, 0.2, 0.18, matYellow, 0, 1.16, 1.47));
 tuktuk.add(cylMesh(0.15, 0.07, matChrome, 0, 1.2, 1.58, Math.PI / 2));
 const headlamp = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 10), matHead);
 headlamp.position.set(0, 1.2, 1.62); tuktuk.add(headlamp);
-const indL = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), matAmber);
+const indL = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), matIndL);
 indL.position.set(-0.52, 1.02, 1.6); tuktuk.add(indL);
-const indR = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), matAmber);
+const indR = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), matIndR);
 indR.position.set(0.52, 1.02, 1.6); tuktuk.add(indR);
 /* --- rear bench seat + backrest + rear window + tail lights + plate --- */
 tuktuk.add(boxMesh(1.14, 0.5, 1.1, matSeat, 0, 1.05, -0.85));
 tuktuk.add(boxMesh(1.14, 0.08, 1.1, matSeatBack, 0, 1.32, -0.85));
 tuktuk.add(boxMesh(1.14, 0.42, 0.12, matSeatBack, 0, 1.5, -1.22));
-tuktuk.add(boxMesh(1.2, 0.72, 0.08, matDark, 0, 1.42, -1.34));
-tuktuk.add(boxMesh(0.5, 0.5, 0.06, matGlass, 0, 1.42, -1.3));
+/* Phase 4 — rear window rebuilt as a real frame: dark pillars + rails, the
+   red bench back visible through tinted glass (the cabin shell is one solid
+   box, so the bench silhouette sits just behind the glass where the real
+   seat back is), and a chrome grab rail under the window. */
+tuktuk.add(boxMesh(0.14, 0.72, 0.08, matDark, -0.53, 1.42, -1.37));
+tuktuk.add(boxMesh(0.14, 0.72, 0.08, matDark, 0.53, 1.42, -1.37));
+tuktuk.add(boxMesh(1.2, 0.1, 0.08, matDark, 0, 1.73, -1.37));
+tuktuk.add(boxMesh(1.2, 0.1, 0.08, matDark, 0, 1.11, -1.37));
+tuktuk.add(boxMesh(0.92, 0.5, 0.04, matSeatBack, 0, 1.42, -1.345));
+const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.52, 0.04), matGlassRear);
+rearGlass.position.set(0, 1.42, -1.38); tuktuk.add(rearGlass);
 tuktuk.add(boxMesh(1.16, 0.08, 0.1, matDark, 0, 1.82, -1.32));
-const tl1 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.06), matTail); tl1.position.set(-0.52, 0.9, -1.47); tuktuk.add(tl1);
-const tl2 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.06), matTail); tl2.position.set(0.52, 0.9, -1.47); tuktuk.add(tl2);
+tuktuk.add(boxMesh(1.1, 0.05, 0.05, matChrome, 0, 1.04, -1.37));
+const tl1 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.06), matBrake); tl1.position.set(-0.52, 0.9, -1.47); tuktuk.add(tl1);
+const tl2 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.06), matBrake); tl2.position.set(0.52, 0.9, -1.47); tuktuk.add(tl2);
+/* rear indicators (Phase 2): small amber lenses beside the tail lights, wired
+   to the same left/right materials as the front indicators */
+const indRearL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.06), matIndL); indRearL.position.set(-0.72, 0.9, -1.47); tuktuk.add(indRearL);
+const indRearR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.06), matIndR); indRearR.position.set(0.72, 0.9, -1.47); tuktuk.add(indRearR);
 tuktuk.add(boxMesh(1.4, 0.14, 0.16, matDark, 0, 0.42, -1.48));
-tuktuk.add(boxMesh(0.42, 0.14, 0.04, matHead, 0, 0.66, -1.5));
+/* Phase 4 — black lower rear panel so the black/yellow split reads from
+   behind, + textured number plate + mudflaps behind the rear wheels. */
+tuktuk.add(boxMesh(1.5, 0.5, 0.06, matDark, 0, 0.6, -1.48));
+const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.15), matPlate);
+plate.position.set(0, 0.66, -1.53); plate.rotation.y = Math.PI; tuktuk.add(plate);
+tuktuk.add(boxMesh(0.34, 0.26, 0.03, matDark, -0.7, 0.3, -1.32));
+tuktuk.add(boxMesh(0.34, 0.26, 0.03, matDark, 0.7, 0.3, -1.32));
 /* --- mirrors on stalks (chrome heads) --- */
 const stalkL = boxMesh(0.05, 0.05, 0.4, matDark, -0.82, 1.66, 0.48);
 stalkL.rotation.y = -0.75; tuktuk.add(stalkL);
@@ -866,6 +1161,53 @@ pHead.position.set(0, 0.4, 0); passenger.add(pHead);
 passenger.position.set(0.34, 1.3, -0.7);
 passenger.visible = false;
 tuktuk.add(passenger);
+/* Phase 2 — passenger enter/exit: instead of popping in/out, the passenger
+   walks in from the sidewalk beside the tuk-tuk and steps up into the seat
+   (~0.7 s), and walks back out on dropoff. Two phases so the head ducks under
+   the cabin side window while walking (y stays low until inside, x < 0.6),
+   then steps up onto the seat. Local coords: the walk is relative to the
+   tuk-tuk, so it stays coherent even if the player drives off mid-boarding. */
+const PASS_SEAT = { x: 0.34, y: 1.3, z: -0.7 };
+const PASS_GROUND = { x: 2.1, y: 0.42, z: -0.7 };
+const PASS_MID = { x: 0.6, y: 0.42, z: -0.7 };
+let passAnim = null; /* { t, dur, fx, fy, fz, tx, ty, tz, hideAtEnd, bobSeg } */
+const smooth01 = (k) => { k = clamp(k, 0, 1); return k * k * (3 - 2 * k); };
+function startBoarding() {
+  passenger.position.set(PASS_GROUND.x, PASS_GROUND.y, PASS_GROUND.z);
+  passenger.visible = true;
+  passAnim = { t: 0, dur: 0.7, fx: PASS_GROUND.x, fy: PASS_GROUND.y, fz: PASS_GROUND.z, tx: PASS_SEAT.x, ty: PASS_SEAT.y, tz: PASS_SEAT.z, hideAtEnd: false, bobSeg: 1 };
+}
+function startAlighting() {
+  if (!passenger.visible) return;
+  passAnim = { t: 0, dur: 0.7, fx: passenger.position.x, fy: passenger.position.y, fz: passenger.position.z, tx: PASS_GROUND.x, ty: PASS_GROUND.y, tz: PASS_GROUND.z, hideAtEnd: true, bobSeg: 2 };
+}
+/* Hides the passenger immediately and cancels any in-progress walk (used by
+   run end / new fare / restart, where the walk must not linger). */
+function hidePassenger() { passAnim = null; passenger.visible = false; }
+function updatePassengerAnim(dt) {
+  if (!passAnim) return;
+  passAnim.t += dt;
+  const k = clamp(passAnim.t / passAnim.dur, 0, 1);
+  const s1 = 0.55; /* fraction of the walk spent on the flat (walking) part */
+  let x, y, z;
+  if (k < s1) {
+    const e = smooth01(k / s1);
+    x = lerp(passAnim.fx, PASS_MID.x, e);
+    z = lerp(passAnim.fz, PASS_MID.z, e);
+    y = lerp(passAnim.fy, PASS_MID.y, e) + (passAnim.bobSeg === 1 ? Math.abs(Math.sin(e * Math.PI * 3)) * 0.06 : 0);
+  } else {
+    const e = smooth01((k - s1) / (1 - s1));
+    x = lerp(PASS_MID.x, passAnim.tx, e);
+    z = lerp(PASS_MID.z, passAnim.tz, e);
+    y = lerp(PASS_MID.y, passAnim.ty, e) + (passAnim.bobSeg === 2 ? Math.abs(Math.sin(e * Math.PI * 3)) * 0.06 : 0);
+  }
+  passenger.position.set(x, y, z);
+  if (k >= 1) {
+    passenger.position.set(passAnim.tx, passAnim.ty, passAnim.tz);
+    if (passAnim.hideAtEnd) passenger.visible = false;
+    passAnim = null;
+  }
+}
 
 const shadowTex = makeTex(64, 64, (g, w, h) => {
   const rg = g.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
@@ -951,19 +1293,45 @@ function setInst(mesh, i, x, z, ang, scaleY, y, rz, sxz) {
   dummy.updateMatrix();
   mesh.setMatrixAt(i, dummy.matrix);
 }
+/* Phase 5 — ped limbs (walk cycle): place one leg/arm instance with its
+   pivot at the hip/shoulder. `lat` is the sideways offset from the body
+   centreline (right = (-cos ang, sin ang)); `swing` is the forward/back
+   pitch about the limb's own lateral axis, so the rotation order is YXZ
+   (yaw first, then pitch in the facing frame). Order is restored so the
+   shared dummy behaves exactly as setInst expects afterwards. */
+function setLimb(mesh, i, x, y, z, ang, swing, scaleY, sxz, lat) {
+  const la = lat || 0;
+  dummy.position.set(x - Math.cos(ang) * la, y, z + Math.sin(ang) * la);
+  dummy.rotation.order = 'YXZ';
+  dummy.rotation.set(swing, ang, 0);
+  dummy.scale.set(sxz || 1, scaleY || 1, sxz || 1);
+  dummy.updateMatrix();
+  mesh.setMatrixAt(i, dummy.matrix);
+  dummy.rotation.order = 'XYZ';
+}
 for (let i = 0; i < CAR_N; i++) {
   _cc.setHex(pick(CAR_COLS)).multiplyScalar(rand(0.85, 1.1));
   carMesh.setColorAt(i, _cc);
 }
 carMesh.instanceColor.needsUpdate = true;
 
-/* AI traffic */
+/* AI traffic — Phase 5: cars drive on the road graph, not on one street
+   polyline. `node`/`ei`/`d` are the graph position (edge ei out of node,
+   metres along it); `li`/`d`/`dir` stay only as the fallback when
+   ROAD_GRAPH failed to load. `factor` scales the per-class speed.
+   Cars start unplaced (node -1, hidden) and are placed on their first
+   update, out of the player's view. `carUTurns` counts dead-end
+   turn-arounds (dev hook only — a car should almost never need one). */
+let carUTurns = 0;
 const cars = [];
 for (let i = 0; i < 22; i++) {
   const li = pick(drivable);
-  cars.push({ idx: i, li, d: rand(0, lineLen[li].total), speed: rand(4, 8), dir: Math.random() < 0.5 ? 1 : -1 });
+  cars.push({ idx: i, li, d: rand(0, lineLen[li].total), speed: rand(4, 8), dir: Math.random() < 0.5 ? 1 : -1, node: -1, ei: -1, factor: rand(0.85, 1.15), lane: 2.2, snapAng: true, x: undefined, z: undefined, ang: 0 });
+  setInst(carMesh, i, 0, -3000, 0);
 }
+carMesh.instanceMatrix.needsUpdate = true;
 let PARK_N = 0;
+const parked = []; /* parked-car positions, for collision + dev hooks */
 (function parkCars() {
   const cand = [];
   for (const L of LINES) {
@@ -992,6 +1360,15 @@ let PARK_N = 0;
     if (slot >= CAR_N) break;
     setInst(carMesh, slot, c[0], c[1], c[2]);
     slot++; PARK_N++;
+    parked.push({ x: c[0], z: c[1], ang: c[2] });
+    /* parked cars collide like buildings: an OBB so updatePlayer's obbPush
+       shoves the player out (and slows them) instead of driving through.
+       Car mesh is 1.75 wide x 4.1 long, length along its forward axis.
+       NOTE the sin sign: setInst rotates with THREE rotation.y, whose
+       local->world map is the mirror of the building P-convention that
+       obbPush/inObb assume, so o.sin = -sin(ang) here. */
+    const po = { x: c[0], z: c[1], hw: 0.95, hd: 2.15, cos: Math.cos(c[2]), sin: -Math.sin(c[2]), h: 1.5 };
+    obbs.push(po); bAdd(po);
   }
   carMesh.instanceMatrix.needsUpdate = true;
 })();
@@ -1114,22 +1491,57 @@ for (let v = 0; v < FACE_VARIANTS; v++) {
 pedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 pedMesh.frustumCulled = false;
 scene.add(pedMesh);
+/* Phase 5 — walk cycle limbs: two instanced meshes (2 instances per ped).
+   Each limb box is built with its pivot at the top (hip/shoulder) so a
+   pitch rotation swings it like a real leg/arm. Same instancing rules as
+   the bodies — no per-ped Mesh, 2 extra draw calls total. */
+const legB = newBuf(true);
+boxInto(legB, 0, -0.26, 0, 0.15, 0.52, 0.15, 0xffffff);
+const legMesh = new THREE.InstancedMesh(toGeom(legB), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), PED_N * 2);
+legMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+legMesh.frustumCulled = false;
+scene.add(legMesh);
+const armB = newBuf(true);
+boxInto(armB, 0, -0.21, 0, 0.12, 0.42, 0.12, 0xffffff);
+const armMesh = new THREE.InstancedMesh(toGeom(armB), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), PED_N * 2);
+armMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+armMesh.frustumCulled = false;
+scene.add(armMesh);
 const HEAD_TINTS = [0xffffff, 0xf2ddd0, 0xe8c8a8, 0xdfc0a0];
 for (let i = 0; i < PED_N; i++) {
   _cc.setHex(pick(PED_COLS));
   pedMesh.setColorAt(i, _cc);
+  /* limbs take the body colour, legs a shade darker (trousers). */
+  _cc.multiplyScalar(0.75);
+  legMesh.setColorAt(2 * i, _cc);
+  legMesh.setColorAt(2 * i + 1, _cc);
+  _cc.multiplyScalar(1 / 0.75);
+  armMesh.setColorAt(2 * i, _cc);
+  armMesh.setColorAt(2 * i + 1, _cc);
   for (const m of headMeshes) m.setColorAt(i, new THREE.Color(0xffffff));
   setInst(pedMesh, i, 0, -3000, 0);
   for (const m of headMeshes) setInst(m, i, 0, -3000, 0);
+  setLimb(legMesh, 2 * i, 0, -3000, 0, 0, 0, 1, 1, 0);
+  setLimb(legMesh, 2 * i + 1, 0, -3000, 0, 0, 0, 1, 1, 0);
+  setLimb(armMesh, 2 * i, 0, -3000, 0, 0, 0, 1, 1, 0);
+  setLimb(armMesh, 2 * i + 1, 0, -3000, 0, 0, 0, 1, 1, 0);
 }
 pedMesh.instanceColor.needsUpdate = true;
+legMesh.instanceColor.needsUpdate = true;
+armMesh.instanceColor.needsUpdate = true;
+legMesh.instanceMatrix.needsUpdate = true;
+armMesh.instanceMatrix.needsUpdate = true;
 for (const m of headMeshes) m.instanceColor.needsUpdate = true;
 const peds = [];
 for (let i = 0; i < PED_N; i++) {
   const li = pick(drivable);
   /* face = atlas variant (fixed per ped), scaleY = height, girth = width,
      phase = walk-cycle phase. flee/fleeT/x/z are the Phase 2 fields. */
-  peds.push({ idx: i, li, d: rand(0, lineLen[li].total), speed: rand(0.6, 1.3), dir: Math.random() < 0.5 ? 1 : -1, side: Math.random() < 0.5 ? 1 : -1, flee: 0, fleeT: 0, x: undefined, z: undefined, face: (Math.random() * FACE_VARIANTS) | 0, scaleY: rand(0.86, 1.14), girth: rand(0.9, 1.15), phase: rand(0, TAU) });
+  /* cross/crossFrom/crossTo/crossCd are the Phase 5 crossing state:
+     cross = progress 0..1 across the road (0 = on the sidewalk),
+     crossFrom/crossTo = the sidewalk sides, crossCd = cooldown before
+     the ped may start another crossing. */
+  peds.push({ idx: i, li, d: rand(0, lineLen[li].total), speed: rand(0.6, 1.3), dir: Math.random() < 0.5 ? 1 : -1, side: Math.random() < 0.5 ? 1 : -1, flee: 0, fleeT: 0, cross: 0, crossFrom: 1, crossTo: -1, crossCd: rand(0, 10), x: undefined, z: undefined, face: (Math.random() * FACE_VARIANTS) | 0, scaleY: rand(0.86, 1.14), girth: rand(0.9, 1.15), phase: rand(0, TAU) });
   _cc.setHex(pick(HEAD_TINTS));
   headMeshes[peds[i].face].setColorAt(i, _cc);
 }
@@ -1393,7 +1805,7 @@ const player = { x: 0, z: 0, ang: 0, speed: 0, wheelSpin: 0, bump: 0 };
   const nr = nearestRoad(0, 0, 400);
   if (nr) {
     player.x = nr.cx; player.z = nr.cz;
-    player.ang = Math.atan2(nr.seg.z2 - nr.seg.z1, nr.seg.x2 - nr.seg.x1);
+    player.ang = Math.atan2(nr.seg.x2 - nr.seg.x1, nr.seg.z2 - nr.seg.z1);
   }
 })();
 const RADIUS = 1.25;
@@ -1476,6 +1888,19 @@ function obbPush(o) {
 }
 
 let roadAhead = null;
+/* Phase 2 — lights: brake lights glow while braking; the indicator on the
+   turning side blinks (~1.4 Hz: 0.35 s on / 0.35 s off). */
+let blinkT = 0;
+function updateLights(dt, braking, turn) {
+  blinkT += dt;
+  const on = (blinkT % 0.7) < 0.35;
+  matBrake.emissiveIntensity = braking ? 2.4 : 0.25;
+  matIndL.emissiveIntensity = turn < 0 && on ? 2.2 : 0.15;
+  matIndR.emissiveIntensity = turn > 0 && on ? 2.2 : 0.15;
+}
+/* Phase 2 — suspension state: smoothed pitch + bob phase. player.bump carries
+   the current bob offset so the dev hooks can read it. */
+let suspPitch = 0, suspT = 0;
 function updatePlayer(dt) {
   const maxSp = SET.topSpeed / 3.6;
   const accel = 4.6, brakePow = 9.5;
@@ -1488,11 +1913,24 @@ function updatePlayer(dt) {
   const onRoad = nr && nr.edge < 0.4;
   const D = diffParams();
   const cap = onRoad ? maxSp : maxSp * D.offRoadCap;
-  player.speed = clamp(player.speed, -3.5, cap);
+  /* Phase 2 — off-road slowdown eases down instead of snapping: hitting dirt
+     used to cut the speed to the cap in a single frame (e.g. 12.5 -> 7.5 m/s
+     instantly). Now it bleeds off at 6 m/s^2 on top of the difficulty decel;
+     the cap and decel values themselves are untouched. */
+  if (!onRoad && player.speed > cap) player.speed = Math.max(cap, player.speed - 6 * dt);
+  else player.speed = clamp(player.speed, -3.5, cap);
   if (!onRoad && player.speed > 0) player.speed -= D.offRoadDecel * dt;
 
   const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-  const grip = clamp(Math.abs(player.speed) / 3.2, 0, 1) * (1 - 0.42 * clamp(Math.abs(player.speed) / maxSp, 0, 1));
+  /* Phase 5 — minimum steering authority at a standstill: without it, a
+     player pressed nose-first against a parked car or a wall can never
+     build enough speed to turn away (the push-out cancels forward motion
+     every frame), so gas+steer leaves them pinned. Below ~1 m/s the wheel
+     still turns at 30% authority — enough to rotate off the obstacle and
+     drive away. Above that speed the grip curve is untouched. */
+  const grip = Math.max(
+    clamp(Math.abs(player.speed) / 3.2, 0, 1) * (1 - 0.42 * clamp(Math.abs(player.speed) / maxSp, 0, 1)),
+    turn !== 0 && Math.abs(player.speed) < 1 ? 0.3 : 0);
   player.ang -= turn * SET.steering * 1.55 * grip * dt * (player.speed < 0 ? -1 : 1);
 
   const fx = Math.sin(player.ang), fz = Math.cos(player.ang);
@@ -1527,10 +1965,30 @@ function updatePlayer(dt) {
   player.wheelSpin += player.speed * dt * 2.6;
   wF.rotation.x = wL.rotation.x = wR.rotation.x = player.wheelSpin;
 
-  tuktuk.position.set(player.x, 0, player.z);
+  /* Phase 2 — lights: brake lights glow while braking; the indicator on the
+     turning side blinks. */
+  updateLights(dt, keys.brake, turn);
+
+  /* Phase 2 — suspension: smoothed pitch (nose up on accel, dive on brake)
+     and a small vertical bob; off-road adds a rougher shake. Amplitudes are
+     tiny (±0.03 rad / ±0.035 m) so the body never looks broken. YXZ order so
+     pitch is about the tuk-tuk's own lateral axis whatever the heading is
+     (with the default XYZ order it would pitch about the world X axis). */
+  tuktuk.rotation.order = 'YXZ';
+  const pitchTarget = ((keys.brake ? 0.028 : 0) - (keys.gas ? 0.02 : 0)) * clamp(Math.abs(player.speed) / 4, 0, 1);
+  suspPitch += (pitchTarget - suspPitch) * Math.min(1, 5 * dt);
+  suspT += dt * (5 + Math.abs(player.speed) * 1.1);
+  const bobAmp = (onRoad ? 0.008 : 0.032) * clamp(Math.abs(player.speed) / 4, 0, 1);
+  const suspBob = onRoad
+    ? Math.sin(suspT) * bobAmp
+    : (Math.sin(suspT) * 0.6 + Math.sin(suspT * 1.7 + 1.3) * 0.4) * bobAmp;
+  player.bump = suspBob;
+  tuktuk.position.set(player.x, suspBob, player.z);
   tuktuk.rotation.y = player.ang;
+  tuktuk.rotation.x = suspPitch;
   tuktuk.rotation.z = clamp(turn * 0.035 * grip, -0.05, 0.05);
   blob.rotation.z = 0;
+  blob.position.y = 0.24 - suspBob; /* keep the fake shadow glued to the road */
 }
 
 /* ------------------------------------------------------------------ camera */
@@ -1548,20 +2006,23 @@ function camClear(px, pz, bx, bz, maxD) {
 }
 const camPos = new THREE.Vector3();
 const camLook = new THREE.Vector3();
+/* Phase 7 — scratch vectors: updateCamera ran 2 `new Vector3` per frame. */
+const _wantV = new THREE.Vector3();
+const _lookV = new THREE.Vector3();
 let camInit = false;
 function updateCamera(dt) {
   const fx = Math.sin(player.ang), fz = Math.cos(player.ang);
   const back = camClear(player.x, player.z, -fx, -fz, SET.camDist);
-  const want = new THREE.Vector3(
+  _wantV.set(
     player.x - fx * back,
     SET.camHeight * (0.55 + 0.45 * (back / SET.camDist)),
     player.z - fz * back
   );
-  const look = new THREE.Vector3(player.x + fx * 8.5, 2.3, player.z + fz * 8.5);
-  if (!camInit) { camPos.copy(want); camLook.copy(look); camInit = true; }
+  _lookV.set(player.x + fx * 8.5, 2.3, player.z + fz * 8.5);
+  if (!camInit) { camPos.copy(_wantV); camLook.copy(_lookV); camInit = true; }
   const k = 1 - Math.exp(-9 * dt);
-  camPos.lerp(want, k);
-  camLook.lerp(look, 1 - Math.exp(-11 * dt));
+  camPos.lerp(_wantV, k);
+  camLook.lerp(_lookV, 1 - Math.exp(-11 * dt));
   camera.position.copy(camPos);
   camera.lookAt(camLook);
   if (Math.abs(camera.fov - SET.camFov) > 0.05) { camera.fov = SET.camFov; camera.updateProjectionMatrix(); }
@@ -1569,66 +2030,268 @@ function updateCamera(dt) {
 }
 
 /* ------------------------------------------------------------------ world actors */
+/* Phase 5 — no pop-in: a point is "hidden" when it is behind the player,
+   outside the forward view cone (~140°, wider than the camera FOV so the
+   screen edges are covered too), or far away. Spawns only use hidden
+   points, so a car/ped never appears suddenly in front of the player. */
+function hiddenFromPlayer(x, z) {
+  const dx = x - player.x, dz = z - player.z;
+  const d = Math.hypot(dx, dz);
+  if (d > 130) return true;
+  if (d < 1e-6) return false;
+  const fx = Math.sin(player.ang), fz = Math.cos(player.ang);
+  return (dx * fx + dz * fz) / d < 0.35;
+}
 function spawnNear(minD, maxD) {
   for (let i = 0; i < 60; i++) {
     const li = pick(drivable);
     const dd = rand(0, lineLen[li].total);
     const p = lineAt(li, dd);
     const d = Math.hypot(p.x - player.x, p.z - player.z);
-    if (d >= minD && d <= maxD) return { li, dd };
+    if (d >= minD && d <= maxD && hiddenFromPlayer(p.x, p.z)) return { li, dd };
   }
   return null;
+}
+/* Graph version of spawnNear for traffic: pick a random point in the
+   distance band, snap to the nearest graph node, return a random edge
+   out of it. Falls back to any random edge when nothing is in the band. */
+function spawnGraphNear(minD, maxD) {
+  if (!graphAdj) return null;
+  for (let i = 0; i < 40; i++) {
+    const a = Math.random() * TAU;
+    const r = rand(minD, maxD);
+    const x = player.x + Math.sin(a) * r, z = player.z + Math.cos(a) * r;
+    if (!hiddenFromPlayer(x, z)) continue;
+    const node = nearestGraphNode(x, z, 80);
+    if (node < 0 || !graphAdj[node].length) continue;
+    const ei = (Math.random() * graphAdj[node].length) | 0;
+    /* Skip edges that end in a dead end, so a fresh car never has to
+       turn around immediately; the last try takes whatever it gets. */
+    if (graphAdj[graphAdj[node][ei].to].length < 2 && i < 39) continue;
+    return { node, ei };
+  }
+  return null;
+}
+/* Phase 5 — speed by road class (m/s): faster on trunk/primary, slower
+   on residential streets. Multiplied by the car's own factor (0.85-1.15). */
+const CLS_SPEED = { trunk: 10.5, primary: 9.5, secondary: 8, tertiary: 7, residential: 5.5, unclassified: 5, service: 4.5 };
+/* Point + heading at distance d along a graph edge (pts are [x, z] pairs,
+   cum is the precomputed cumulative length). */
+function edgeAt(e, d) {
+  const dd = clamp(d, 0, e.len);
+  let i = 0;
+  while (i < e.cum.length - 2 && e.cum[i + 1] < dd) i++;
+  const a = e.pts[i], b = e.pts[i + 1];
+  if (!b) return { x: a[0], z: a[1], ang: 0 };
+  const segLen = e.cum[i + 1] - e.cum[i] || 1;
+  const t = (dd - e.cum[i]) / segLen;
+  return { x: lerp(a[0], b[0], t), z: lerp(a[1], b[1], t), ang: Math.atan2(b[0] - a[0], b[1] - a[1]) };
+}
+function edgeEndAng(e) {
+  const p = e.pts;
+  if (p.length < 2) return 0;
+  return Math.atan2(p[p.length - 1][0] - p[p.length - 2][0], p[p.length - 1][1] - p[p.length - 2][1]);
+}
+/* Put a car at the start of edge ei out of node: per-class speed + the
+   right-lane offset for that street (a quarter of the road width, read
+   off the nearest street segment at the edge midpoint). */
+function carEnterEdge(c, node, ei) {
+  const e = graphAdj[node][ei];
+  c.node = node; c.ei = ei; c.d = 0;
+  c.speed = (CLS_SPEED[e.cls] || 6) * c.factor;
+  const mid = e.pts[(e.pts.length / 2) | 0];
+  const nr = nearestRoad(mid[0], mid[1], 40);
+  c.lane = nr ? nr.seg.w * 0.25 : 2.2;
+}
+/* At a node, pick the next edge: never the one we came from (no instant
+   U-turn) unless it is the only edge (dead end). Among the rest, prefer
+   edges that keep going roughly forward, with a weighted random pick so
+   traffic spreads through intersections instead of all going straight.
+   Edges that end in a dead end (a node with a single edge) are avoided
+   unless nothing else is available, so cars almost never have to turn
+   around at all. */
+function carNextEdge(arrived, prev, inAng) {
+  const opts = graphAdj[arrived];
+  let deadEnd = -1;
+  const pool = [], stubs = [];
+  for (let i = 0; i < opts.length; i++) {
+    if (opts[i].to === prev) { deadEnd = i; continue; }
+    if (opts[i].len < 0.5 || opts[i].pts.length < 2) continue;
+    const p0 = opts[i].pts[0], p1 = opts[i].pts[1];
+    let dd = Math.atan2(p1[0] - p0[0], p1[1] - p0[1]) - inAng;
+    while (dd > Math.PI) dd -= TAU;
+    while (dd < -Math.PI) dd += TAU;
+    const entry = { i, s: Math.cos(dd) };
+    if (graphAdj[opts[i].to].length < 2) stubs.push(entry);
+    else pool.push(entry);
+  }
+  const cands = pool.length ? pool : stubs;
+  if (!cands.length) { carUTurns++; return deadEnd; }
+  const fwd = cands.filter((o) => o.s > -0.2);
+  const pick = fwd.length ? fwd : cands;
+  let tot = 0;
+  for (const o of pick) tot += o.s + 1.2;
+  let r = Math.random() * tot;
+  for (const o of pick) { r -= o.s + 1.2; if (r <= 0) return o.i; }
+  return pick[pick.length - 1].i;
 }
 function updateTraffic(dt) {
   const n = effTraffic();
   for (let i = 0; i < cars.length; i++) {
     const c = cars[i];
     if (i >= n) { setInst(carMesh, c.idx, 0, -3000, 0); c.x = 0; c.z = -3000; continue; }
-    c.d += c.speed * dt * c.dir;
-    let p = lineAt(c.li, c.d);
-    if (Math.hypot(p.x - player.x, p.z - player.z) > 260) {
-      const sp = spawnNear(40, 150);
-      if (sp) { c.li = sp.li; c.d = sp.dd; p = lineAt(c.li, c.d); }
+    if (!graphAdj) {
+      /* Fallback when ROAD_GRAPH failed to load: the old polyline drive. */
+      c.d += c.speed * dt * c.dir;
+      let p = lineAt(c.li, c.d);
+      if (Math.hypot(p.x - player.x, p.z - player.z) > 260) {
+        const sp = spawnNear(40, 150);
+        if (sp) { c.li = sp.li; c.d = sp.dd; p = lineAt(c.li, c.d); }
+      }
+      const half = LINES[c.li].w * 0.24;
+      const nx = Math.cos(p.ang) * half * c.dir, nz = -Math.sin(p.ang) * half * c.dir;
+      c.x = p.x + nx; c.z = p.z + nz; c.ang = c.dir > 0 ? p.ang : p.ang + Math.PI;
+      setInst(carMesh, c.idx, c.x, c.z, c.ang);
+      continue;
     }
-    const half = LINES[c.li].w * 0.24;
-    const nx = Math.cos(p.ang) * half * c.dir, nz = -Math.sin(p.ang) * half * c.dir;
-    c.x = p.x + nx; c.z = p.z + nz;
-    setInst(carMesh, c.idx, c.x, c.z, c.dir > 0 ? p.ang : p.ang + Math.PI);
+    if (c.node < 0) {
+      const sp = spawnGraphNear(40, 150);
+      if (sp) carEnterEdge(c, sp.node, sp.ei);
+      else {
+        const rn = (Math.random() * graphNodes.length) | 0;
+        if (graphAdj[rn].length) carEnterEdge(c, rn, (Math.random() * graphAdj[rn].length) | 0);
+      }
+      if (c.node < 0) { setInst(carMesh, c.idx, 0, -3000, 0); continue; }
+      c.snapAng = true; /* fresh spawn: face the path at once */
+    }
+    c.d += c.speed * dt;
+    let e = graphAdj[c.node][c.ei];
+    let guard = 0;
+    while (c.d >= e.len && guard++ < 8) {
+      c.d -= e.len;
+      const arrived = e.to, prev = c.node, inAng = edgeEndAng(e);
+      const ni = carNextEdge(arrived, prev, inAng);
+      if (ni < 0) { c.d = e.len; break; }
+      carEnterEdge(c, arrived, ni);
+      e = graphAdj[c.node][c.ei];
+    }
+    let p = edgeAt(e, c.d);
+    /* Respawn out of view when the car has driven far from the player. */
+    if (Math.hypot(p.x - player.x, p.z - player.z) > 260) {
+      const sp = spawnGraphNear(40, 150);
+      if (sp) { carEnterEdge(c, sp.node, sp.ei); e = graphAdj[c.node][c.ei]; p = edgeAt(e, c.d); c.snapAng = true; }
+    }
+    /* Lane discipline: right-hand side of the road (right of the travel
+       direction is (-cos ang, sin ang)), a quarter-width off the centre.
+       The visual heading eases toward the path heading (max ~3.5 rad/s)
+       so a turn at an intersection reads as a turn, not a snap — and a
+       dead-end U-turn reads as a real turn-around. Position still follows
+       the path exactly; only the rendered yaw lags. Fresh spawns snap
+       straight to the path heading. */
+    const ox = -Math.cos(p.ang) * c.lane, oz = Math.sin(p.ang) * c.lane;
+    c.x = p.x + ox; c.z = p.z + oz;
+    if (c.snapAng) { c.ang = p.ang; c.snapAng = false; }
+    else {
+      let da = p.ang - c.ang;
+      while (da > Math.PI) da -= TAU;
+      while (da < -Math.PI) da += TAU;
+      c.ang += clamp(da, -3.5 * dt, 3.5 * dt);
+    }
+    setInst(carMesh, c.idx, c.x, c.z, c.ang);
   }
   carMesh.instanceMatrix.needsUpdate = true;
 }
 function updatePeds(dt) {
-  const n = SET.peds ? clamp(Math.round(SET.pedCount), 0, PED_N) : 0;
+  const n = effPeds();
   for (let i = 0; i < peds.length; i++) {
     const p = peds[i];
-    if (i >= n) { setInst(pedMesh, p.idx, 0, -3000, 0); setInst(headMeshes[p.face], p.idx, 0, -3000, 0); p.x = 0; p.z = -3000; continue; }
+    if (i >= n) {
+      setInst(pedMesh, p.idx, 0, -3000, 0); setInst(headMeshes[p.face], p.idx, 0, -3000, 0);
+      setLimb(legMesh, 2 * p.idx, 0, -3000, 0, 0, 0, 1, 1, 0);
+      setLimb(legMesh, 2 * p.idx + 1, 0, -3000, 0, 0, 0, 1, 1, 0);
+      setLimb(armMesh, 2 * p.idx, 0, -3000, 0, 0, 0, 1, 1, 0);
+      setLimb(armMesh, 2 * p.idx + 1, 0, -3000, 0, 0, 0, 1, 1, 0);
+      p.x = 0; p.z = -3000; continue;
+    }
+    /* First placement: keep the ped out of the player's view. */
+    if (p.x === undefined) {
+      const sp = spawnNear(15, 80);
+      if (sp) { p.li = sp.li; p.d = sp.dd; }
+    }
     if (p.fleeT > 0) p.fleeT -= dt;
+    if (p.crossCd > 0) p.crossCd -= dt;
     const spd = p.speed * (p.fleeT > 0 ? 2.2 : 1);
+    const M = lineLen[p.li];
+    const prevD = p.d;
+    const prevDir = p.dir;
     p.d += spd * dt * p.dir;
+    /* Phase 5 — no wrap teleport: turn around at the end of the block
+       instead of jumping back to the start of the line. */
+    if (p.d >= M.total) { p.d = M.total; p.dir = -1; }
+    else if (p.d <= 0) { p.d = 0; p.dir = 1; }
+    /* Phase 5 — cross only at a marked point (zebra / intersection):
+       when the ped steps over one, it sometimes starts crossing to the
+       far sidewalk instead of staying on this side. Never while fleeing.
+       NOTE the check uses prevDir (the direction before the line-end
+       turn-around above): a point sitting exactly at the end of a line
+       would otherwise never trigger, because dir flips first. */
+    if (p.cross <= 0 && p.fleeT <= 0 && p.crossCd <= 0) {
+      const pts = crossD[p.li];
+      if (pts) {
+        for (const cp of pts) {
+          const stepped = prevDir > 0 ? (prevD < cp.d && p.d >= cp.d) : (prevD > cp.d && p.d <= cp.d);
+          if (stepped && Math.random() < 0.45) {
+            p.cross = 0.001; p.crossFrom = p.side; p.crossTo = -p.side; p.crossCd = 25;
+            break;
+          }
+        }
+      }
+    }
     let q = lineAt(p.li, p.d);
     if (Math.hypot(q.x - player.x, q.z - player.z) > 150) {
       const sp = spawnNear(15, 80);
-      if (sp) { p.li = sp.li; p.d = sp.dd; q = lineAt(p.li, p.d); }
+      if (sp) { p.li = sp.li; p.d = sp.dd; q = lineAt(p.li, p.d); p.cross = 0; }
     }
     if (p.fleeT <= 0 && (p.flee || 0) > 0) p.flee = Math.max(0, p.flee - dt * 1.2);
-    const off = LINES[p.li].w / 2 + 2.0 + (p.flee || 0);
-    const nx = Math.cos(q.ang) * off * p.side, nz = -Math.sin(q.ang) * off * p.side;
+    const w2 = LINES[p.li].w / 2 + 2.0;
+    /* Signed sideways distance from the centreline (positive = one side).
+       While crossing it drifts from one sidewalk to the other. */
+    let lat;
+    if (p.cross > 0) {
+      p.cross += dt * 1.4 / (LINES[p.li].w + 4.5);
+      if (p.cross >= 1) { p.side = p.crossTo; p.cross = 0; p.crossCd = 20; lat = p.side * w2; }
+      else {
+        const s = p.cross * p.cross * (3 - 2 * p.cross); /* smoothstep */
+        lat = (p.crossFrom * (1 - s) + p.crossTo * s) * w2;
+      }
+    } else lat = p.side * (w2 + (p.flee || 0));
+    const nx = Math.cos(q.ang) * lat, nz = -Math.sin(q.ang) * lat;
     const ang = p.dir > 0 ? q.ang : q.ang + Math.PI;
     p.x = q.x + nx; p.z = q.z + nz;
-    /* Walk cycle (Phase 6): cheap vertical bob + slight sideways tilt, driven
-       by distance walked so fleeing peds bob faster. Height/girth vary per ped. */
+    /* Walk cycle (Phase 5): the bob/tilt stay, and the legs/arms now swing
+       with the stride (same phase, so fleeing peds swing faster too).
+       Height/girth vary per ped. */
     p.phase = (p.phase || 0) + spd * dt * 5.2;
     const bob = Math.abs(Math.sin(p.phase)) * 0.045;
     const tilt = Math.sin(p.phase) * 0.05;
     /* The ped body was tuned so its bottom sits at ~0.18, i.e. on the OLD
        sidewalk (0.17). The raised sidewalk is 0.11 higher, so lift peds
        standing on it; peds that fled off the sidewalk stay at ground level. */
-    const baseY = off <= LINES[p.li].w / 2 + 3.2 ? SIDEWALK_Y - 0.17 : 0;
+    const baseY = Math.abs(lat) <= LINES[p.li].w / 2 + 3.2 ? SIDEWALK_Y - 0.17 : 0;
     setInst(pedMesh, p.idx, p.x, p.z, ang, p.scaleY, baseY + bob, tilt, p.girth);
     setInst(headMeshes[p.face], p.idx, p.x, p.z, ang, p.scaleY, baseY + bob, tilt, p.girth);
+    const swing = Math.sin(p.phase) * 0.55;
+    const hipY = baseY + bob + 0.55 * p.scaleY;
+    const shY = baseY + bob + 1.12 * p.scaleY;
+    setLimb(legMesh, 2 * p.idx, p.x, hipY, p.z, ang, swing, p.scaleY, p.girth, -0.11);
+    setLimb(legMesh, 2 * p.idx + 1, p.x, hipY, p.z, ang, -swing, p.scaleY, p.girth, 0.11);
+    setLimb(armMesh, 2 * p.idx, p.x, shY, p.z, ang, -swing * 0.8, p.scaleY, p.girth, -0.26);
+    setLimb(armMesh, 2 * p.idx + 1, p.x, shY, p.z, ang, swing * 0.8, p.scaleY, p.girth, 0.26);
   }
   pedMesh.instanceMatrix.needsUpdate = true;
   for (const m of headMeshes) m.instanceMatrix.needsUpdate = true;
+  legMesh.instanceMatrix.needsUpdate = true;
+  armMesh.instanceMatrix.needsUpdate = true;
 }
 
 /* Police pursuit (Phase 6, chase mode only). Reuses the existing A* findPath
@@ -1678,9 +2341,34 @@ function updatePolice(dt) {
 }
 
 /* ------------------------------------------------------------------ fares */
-const game = { money: 0, fares: 0, best: 0, state: 'pickup', tx: 0, tz: 0, timeLeft: 0, limit: 0, dist: 0, chaseT: 0, caughtT: 0, destName: '' };
+const game = { money: 0, fares: 0, best: 0, state: 'pickup', tx: 0, tz: 0, timeLeft: 0, limit: 0, dist: 0, tripDist: 0, chaseT: 0, caughtT: 0, destName: '', fareHits: 0, mood: null, runT0: 0 };
 try { game.best = parseInt(localStorage.getItem('tuktuk3.best') || '0', 10) || 0; } catch (e) {}
 { const _b = $('best'); if (_b) _b.textContent = game.best; }
+
+/* Phase 6 — light Egyptian passenger dialogue. {D} is the destination
+   name. pickLine never repeats the previous line from the same pool. */
+const BOARD_LINES = ['ودّيني {D}', 'عايز أروح {D}', '{D} لو سمحت', 'على {D} على طول', 'خدني على {D}'];
+const THANKS_LINES = ['تسلم إيدك!', 'شكرًا يا أسطى!', 'الله ينور عليك!', 'أحسن توكتوك في المحلة!', 'تمام كده، شكرًا!'];
+let lastBoard = -1, lastThanks = -1;
+function pickLine(pool, last) {
+  let i;
+  do { i = (Math.random() * pool.length) | 0; } while (pool.length > 1 && i === last);
+  return { line: pool[i], idx: i };
+}
+/* Phase 6 — passenger moods: normal (timer/tip as-is), hurried (tighter
+   timer ×0.8 but +6 tip), relaxed (roomier timer ×1.15, normal tip). */
+const MOODS = [
+  { key: 'normal', timerMult: 1, tipBonus: 0, w: 5 },
+  { key: 'hurried', timerMult: 0.8, tipBonus: 6, w: 3 },
+  { key: 'relaxed', timerMult: 1.15, tipBonus: 0, w: 2 }
+];
+function pickMood() {
+  let tot = 0;
+  for (const m of MOODS) tot += m.w;
+  let r = Math.random() * tot;
+  for (const m of MOODS) { r -= m.w; if (r <= 0) return m; }
+  return MOODS[0];
+}
 
 /* Generic run end (Phase 6): shared by the shift end, chase win/caught and
    rush win/fail. `label`/`value` fill the overlay's second line
@@ -1691,12 +2379,22 @@ function endRun(title, text, label, value) {
   running = false;
   markPickup.visible = false;
   markDest.visible = false;
-  passenger.visible = false;
+  hidePassenger();
   $('overmoney').textContent = game.money;
   $('overfares').textContent = value;
   const _l = $('overlabel'); if (_l) _l.textContent = label;
   $('overtext').textContent = text;
   const _t = $('overtitle'); if (_t) _t.textContent = title;
+  /* Phase 6 — run summary: best fare (fare/rush only, hidden when 0) and
+     run duration (mm:ss, from startGame). */
+  const _b = $('overbest'); if (_b) _b.textContent = game.best;
+  const _br = $('overbestrow');
+  if (_br) _br.style.display = (game.best > 0 && (SET.mode === 'fare' || SET.mode === 'rush')) ? '' : 'none';
+  const _t2 = $('overtime');
+  if (_t2) {
+    const s = Math.max(0, Math.round((performance.now() - (game.runT0 || performance.now())) / 1000));
+    _t2.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
   $('over').classList.remove('hidden');
   releaseAll();
   updateTask();
@@ -1727,27 +2425,41 @@ function newFare() {
   }
   const p = roadPointNear(60, 190);
   game.state = 'pickup'; game.tx = p.x; game.tz = p.z; game.timeLeft = 0; game.limit = 0;
-  game.destName = '';
+  game.destName = ''; game.mood = null; game.fareHits = 0;
   markPickup.position.set(p.x, 0, p.z); markPickup.visible = true;
-  markDest.visible = false; passenger.visible = false;
-  toast('راكب مستنيك في ' + Math.round(Math.hypot(p.x - player.x, p.z - player.z)) + ' متر', '');
+  markDest.visible = false; hidePassenger();
+  toast('راكب على بُعد ' + Math.round(Math.hypot(p.x - player.x, p.z - player.z)) + ' م', '');
   updateTask();
 }
 function pickupFare() {
   const p = roadPointNear(150, 430);
   const d = Math.hypot(p.x - player.x, p.z - player.z);
+  game.tripDist = d; /* fare base scales with the trip length, not with the
+     ~0 m left at dropoff (finishFare used to price the remaining distance) */
   game.state = 'dropoff'; game.tx = p.x; game.tz = p.z;
   /* N3: the passenger says where he's going — nearest named street to the
-     destination (within 300 m); falls back to just the distance. */
-  game.destName = nearestNamedStreet(p.x, p.z, 300);
+     destination (within 300 m); falls back to just the distance.
+     Phase 3: if the dropoff is near a listed destination, name the place
+     (e.g. «مول الشيشيني») instead of the street. */
+  const destPlace = nearestDestination(p.x, p.z, 120);
+  game.destName = destPlace ? destPlace.name : nearestNamedStreet(p.x, p.z, 300);
   const D = diffParams();
+  /* Phase 6 — passenger mood: hurried tightens the timer but pays +6 tip,
+     relaxed loosens the timer. */
+  game.mood = pickMood();
+  game.fareHits = 0;
   /* Rush hour: tighter timers on top of the difficulty params. */
-  game.limit = SET.mode === 'rush' ? d / (D.timerDiv * 1.2) + D.timerBase * 0.7 : d / D.timerDiv + D.timerBase;
+  const baseLimit = SET.mode === 'rush' ? d / (D.timerDiv * 1.2) + D.timerBase * 0.7 : d / D.timerDiv + D.timerBase;
+  game.limit = baseLimit * game.mood.timerMult;
   game.timeLeft = game.limit;
   markPickup.visible = false;
   markDest.position.set(p.x, 0, p.z); markDest.visible = true;
-  passenger.visible = true;
-  toast(game.destName ? '«ودّيني ' + game.destName + '» — ' + Math.round(d) + ' م' : 'يلا وصلّه! — ' + Math.round(d) + ' م', 'good');
+  startBoarding();
+  /* Phase 6 — boarding line varies (never repeats the previous one); the
+     mood is flagged up front so the player knows the deal. */
+  const bl = pickLine(BOARD_LINES, lastBoard); lastBoard = bl.idx;
+  const moodPre = game.mood.key === 'hurried' ? 'مستعجل! ' : game.mood.key === 'relaxed' ? 'على مهلك — ' : '';
+  toast(game.destName ? '«' + moodPre + bl.line.replace('{D}', game.destName) + '» · ' + Math.round(d) + ' م' : 'وصّل · ' + Math.round(d) + ' م', 'good');
   blip(660);
   updateTask();
 }
@@ -1755,21 +2467,30 @@ function finishFare() {
   if (game.state !== 'dropoff') return;
   game.state = 'done';
   const left = game.timeLeft;
-  const base = 9 + Math.round(Math.hypot(game.tx - player.x, game.tz - player.z) * 0.02);
-  /* Rush hour pays bigger tips. */
-  const tip = SET.mode === 'rush'
+  const base = 9 + Math.round((game.tripDist || 0) * 0.02);
+  /* Rush hour pays bigger tips. The tip is the time bonus: full tip when
+     more than 40% of the timer is left, half tip otherwise. Phase 6: a
+     hurried passenger adds +6 on top. */
+  const tipBase = SET.mode === 'rush'
     ? (left > game.limit * 0.4 ? 12 : left > 0 ? 6 : 0)
     : (left > game.limit * 0.4 ? 6 : left > 0 ? 3 : 0);
-  const total = base + tip;
+  const tip = tipBase + (game.mood ? game.mood.tipBonus : 0);
+  /* Phase 6 — clean driving: no car/ped hits during this fare pays +2. */
+  const clean = (game.fareHits || 0) === 0 ? 2 : 0;
+  const total = base + tip + clean;
   game.money += total; game.fares += 1;
   if (total > game.best) {
     game.best = total;
     try { localStorage.setItem('tuktuk3.best', String(total)); } catch (e) {}
     const _b = $('best'); if (_b) _b.textContent = total;
   }
-  toast('وصل! +' + total + ' ج' + (tip ? ' (بقشيش ' + tip + ')' : ''), 'good');
+  /* Phase 6 — payout breakdown (base + tip + clean bonus) plus a varied
+     thanks line, never the same as the previous fare's. */
+  const th = pickLine(THANKS_LINES, lastThanks); lastThanks = th.idx;
+  toast(th.line + ' +' + total + ' ج (أجرة ' + base + ' + بقشيش ' + tip + (clean ? ' + قيادة نظيفة ' + clean : '') + ')', 'good');
   blip(880);
   markDest.visible = false;
+  startAlighting();
   if (SET.mode === 'fare' && game.fares >= SHIFT_FARES) { setTimeout(endShift, 900); return; }
   if (SET.mode === 'rush' && game.fares >= RUSH_FARES) {
     setTimeout(() => endRun('خلصت زحمة الذروة!', 'عملت ' + game.money + ' ج في ' + game.fares + ' مشاوير وسط الزحمة. برافو!', 'مشاوير:', game.fares), 900);
@@ -1780,8 +2501,8 @@ function finishFare() {
 function failFare() {
   if (game.state !== 'dropoff') return;
   game.state = 'done';
-  toast('الوقت خلص والراكب نزل', 'bad');
-  markDest.visible = false; passenger.visible = false;
+  toast('خلص الوقت!', 'bad');
+  markDest.visible = false; startAlighting();
   /* Rush hour: one timed-out fare ends the run. Normal fares just get a new one. */
   if (SET.mode === 'rush') {
     endRun('الزحمة غلبتك!', 'الوقت خلص والراكب نزل وسط الزحمة. عملت ' + game.money + ' ج في ' + game.fares + ' مشاوير.', 'مشاوير:', game.fares);
@@ -1834,7 +2555,7 @@ function checkHits(dt) {
     if (Math.hypot(c.x - player.x, c.z - player.z) < 2.6) {
       hitCooldown = 1.5;
       player.speed *= 0.4;
-      if (inFare) { game.timeLeft = Math.max(0, game.timeLeft - 5); toast('خبطت عربية! −5 ثواني', 'bad'); }
+      if (inFare) { game.timeLeft = Math.max(0, game.timeLeft - 5); game.fareHits = (game.fareHits || 0) + 1; toast('خبطت عربية! −5 ث', 'bad'); }
       else if (game.state === 'pickup') { game.money = Math.max(0, game.money - 5); toast('خبطت عربية! −5 ج', 'bad'); }
       else toast('خبطت عربية!', 'bad');
       blip(180);
@@ -1842,7 +2563,7 @@ function checkHits(dt) {
     }
   }
   if (Math.abs(player.speed) <= 1) return;
-  const nPeds = SET.peds ? clamp(Math.round(SET.pedCount), 0, PED_N) : 0;
+  const nPeds = effPeds();
   for (let i = 0; i < nPeds; i++) {
     const p = peds[i];
     if (p.x === undefined) continue;
@@ -1851,7 +2572,7 @@ function checkHits(dt) {
       player.speed *= 0.4;
       p.flee = Math.min((p.flee || 0) + 3.5, 6);
       p.fleeT = 1.4;
-      if (inFare) { game.timeLeft = Math.max(0, game.timeLeft - 3); toast('خبطت حد! −3 ثواني', 'bad'); }
+      if (inFare) { game.timeLeft = Math.max(0, game.timeLeft - 3); game.fareHits = (game.fareHits || 0) + 1; toast('خبطت حد! −3 ث', 'bad'); }
       else if (game.state === 'pickup') { game.money = Math.max(0, game.money - 3); toast('خبطت حد! −3 ج', 'bad'); }
       else toast('خبطت حد!', 'bad');
       blip(180);
@@ -1869,10 +2590,16 @@ function updateTask() {
   if (game.state === 'free') elTask.textContent = 'طيران حر — سوق براحتك';
   else if (game.state === 'chase') elTask.textContent = 'اهرب من المرور! صمدت ' + Math.ceil(game.chaseT || 0) + ' / ' + CHASE_SURVIVE + ' ث';
   else if (game.state === 'pickup') elTask.textContent = SET.mode === 'rush' ? 'روح ناحية الراكب — زحمة!' : 'روح ناحية الراكب';
-  else if (game.state === 'dropoff') elTask.textContent = game.destName
-    ? (SET.mode === 'rush' ? 'وصّل الراكب — ' + game.destName + ' — بسرعة!' : 'وصّل الراكب — ' + game.destName)
-    : (SET.mode === 'rush' ? 'وصّل الراكب — بسرعة!' : 'وصّل الراكب');
+  else if (game.state === 'dropoff') {
+    /* Phase 6 — the mood rides along on the task line, so a hurried
+       passenger's pressure stays visible for the whole trip. */
+    const ms = game.mood ? (game.mood.key === 'hurried' ? ' — مستعجل!' : game.mood.key === 'relaxed' ? ' — على مهلك' : '') : '';
+    elTask.textContent = game.destName
+      ? (SET.mode === 'rush' ? 'وصّل الراكب — ' + game.destName + ' — بسرعة!' + ms : 'وصّل الراكب — ' + game.destName + ms)
+      : (SET.mode === 'rush' ? 'وصّل الراكب — بسرعة!' + ms : 'وصّل الراكب' + ms);
+  }
   else if (game.state === 'over') elTask.textContent = SET.mode === 'fare' ? 'خلص الشيفت!' : 'خلص الجيم!';
+  else if (game.state === 'done') elTask.textContent = 'تمام! راكب جديد جاي…';
   else elTask.textContent = 'وصّل الراكب';
 }
 function toast(msg, cls) {
@@ -1880,7 +2607,7 @@ function toast(msg, cls) {
   t.textContent = msg;
   t.className = 'show ' + (cls || '');
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { t.className = ''; }, 1900);
+  toast._t = setTimeout(() => { t.className = ''; }, 1400);
 }
 function updateHUD(dt) {
   hudT += dt;
@@ -1954,7 +2681,8 @@ function updateAudio() {
   engFilter.frequency.value = 300 + sp * 900;
 }
 function blip(freq) {
-  if (!SET.sound || !actx) return;
+  /* Phase 6 — blips are effects (SET.sfx), not the engine (SET.sound). */
+  if (!SET.sfx || !actx) return;
   const o = actx.createOscillator(), g = actx.createGain();
   o.type = 'triangle'; o.frequency.value = freq;
   g.gain.value = 0.0001;
@@ -1978,7 +2706,9 @@ function scarePeds() {
 function horn() {
   scarePeds();
   ensureAudio();
-  if (!SET.sound || !actx) return;
+  /* Phase 6 — the horn is an effect (SET.sfx); the scare still runs
+     with effects off, since it's gameplay, not sound. */
+  if (!SET.sfx || !actx) return;
   const t = actx.currentTime;
   for (const f of [392, 494]) {
     const o = actx.createOscillator(), g = actx.createGain();
@@ -1991,9 +2721,28 @@ function horn() {
 }
 $('horn').addEventListener('pointerdown', (e) => { e.preventDefault(); horn(); });
 
+/* Phase 6 — one cheap procedural street sound: a distant service/microbus
+   horn, every ~18–40 s while driving. Same oscillator trick as the horn,
+   quieter (0.025) and detuned, so it reads as "somewhere down the street".
+   A market murmur would need audio files — skipped deliberately. */
+let ambHornT = 14 + Math.random() * 10;
+function distantHorn() {
+  if (!SET.sfx || !actx) return;
+  const t = actx.currentTime;
+  const pair = pick([[311, 370], [330, 392], [277, 349]]);
+  for (const f of pair) {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'square'; o.frequency.value = f * rand(0.97, 1.03);
+    g.gain.value = 0.0001; o.connect(g); g.connect(actx.destination);
+    g.gain.exponentialRampToValueAtTime(0.025, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+    o.start(t); o.stop(t + 0.65);
+  }
+}
+
 /* ------------------------------------------------------------------ dashboard */
 (function dashboard() {
-  const ids = ['camHeight', 'camDist', 'camFov', 'traffic', 'pedCount', 'peds', 'tod', 'sound', 'topSpeed', 'steering', 'musicVol', 'musicOn', 'quality', 'assist'];
+  const ids = ['camHeight', 'camDist', 'camFov', 'traffic', 'pedCount', 'peds', 'tod', 'sound', 'sfx', 'fog', 'topSpeed', 'steering', 'musicVol', 'musicOn', 'quality', 'assist'];
   function paintDiff() {
     document.querySelectorAll('[data-diff]').forEach((b) => b.classList.toggle('on', b.dataset.diff === SET.difficulty));
   }
@@ -2015,7 +2764,7 @@ $('horn').addEventListener('pointerdown', (e) => { e.preventDefault(); horn(); }
     SET.mode = b.dataset.mode;
     saveSET();
     paintMode();
-    if (running) { toast('وضع جديد — بدأنا من الأول', ''); startGame(); }
+    if (running) { toast('بدأنا من الأول', ''); startGame(); }
   }));
   function paint() {
     for (const k of ids) {
@@ -2038,10 +2787,11 @@ $('horn').addEventListener('pointerdown', (e) => { e.preventDefault(); horn(); }
     el.addEventListener('input', () => {
       if (el.type === 'checkbox') SET[k] = el.checked;
       else if (k === 'tod') SET[k] = el.value;
-      else if (k === 'quality') { SET[k] = el.value; toast('الجودة هتتطبق بعد ما تعيد تحميل اللعبة', ''); }
+      else if (k === 'quality') { SET[k] = el.value; toast('الجودة بعد إعادة التحميل', ''); }
       else SET[k] = parseFloat(el.value);
       saveSET();
       if (k === 'tod') applyTod();
+      if (k === 'fog') applyFog();
       if (k === 'camFov') { camera.fov = SET.camFov; camera.updateProjectionMatrix(); }
       if (k === 'sound' && SET.sound) ensureAudio();
       if (k === 'musicVol' || k === 'musicOn') applyMusic();
@@ -2092,6 +2842,7 @@ function startGame() {
   running = true; paused = false;
   game.money = 0; game.fares = 0;
   game.chaseT = 0; game.caughtT = 0; game.timeLeft = 0; game.limit = 0;
+  game.fareHits = 0; game.mood = null; game.runT0 = performance.now();
   hitCooldown = 0; hitGrace = 3;
   player.speed = 0;
   camInit = false;
@@ -2104,14 +2855,14 @@ function startGame() {
 /* Mode-aware run start (Phase 6): fare/rush open a fare, free roam and chase
    set their own state — no fares, no timer, no shift end in those modes. */
 function startRun() {
-  markPickup.visible = false; markDest.visible = false; passenger.visible = false;
+  markPickup.visible = false; markDest.visible = false; hidePassenger();
   if (SET.mode === 'free') {
     game.state = 'free'; game.tx = player.x; game.tz = player.z;
-    toast('طيران حر — سوق براحتك، مفيش مؤقت ولا مشاوير', '');
+    toast('طيران حر — سوق براحتك', '');
   } else if (SET.mode === 'chase') {
     game.state = 'chase'; game.tx = player.x; game.tz = player.z;
     resetPolice();
-    toast('المرور وراك! اهرب ' + CHASE_SURVIVE + ' ثانية', 'bad');
+    toast('المرور وراك! اهرب ' + CHASE_SURVIVE + ' ث', 'bad');
     blip(180);
   } else {
     newFare();
@@ -2141,13 +2892,22 @@ function frame(now) {
     updatePeds(dt);
     updatePolice(dt);
     updateFare(dt);
+    updatePassengerAnim(dt);
     checkHits(dt);
     updateAudio();
+    /* Phase 6 — distant street horn on a slow timer (effects-gated). */
+    if (SET.sfx && actx) {
+      ambHornT -= dt;
+      if (ambHornT <= 0) { ambHornT = 18 + Math.random() * 22; distantHorn(); }
+    }
   }
   updateCamera(dt);
   updateHUD(dt);
   ensureRoute(now);
-  drawMinimap(now);
+  /* Phase 7 — the minimap redraws all 1,803 streets every frame; 8 Hz is
+     plenty for a 126 px map and cuts its per-frame cost ~7x. mmTick was
+     declared (unused) with the minimap code; now it drives the throttle. */
+  if (!SET.mmCollapsed) { mmTick += dt; if (mmTick >= 0.12) { mmTick = 0; drawMinimap(now); } }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -2169,9 +2929,20 @@ if (location.hash.indexOf('dev') >= 0) {
   window.__start = startGame;
   window.__nearestRoad = nearestRoad;
   window.__tuktuk = tuktuk;
+  window.__passenger = passenger;
+  window.__passAnim = () => passAnim;
+  window.__lights = { brake: matBrake, indL: matIndL, indR: matIndR };
   window.__police = police;
+  window.__parked = parked;
   window.__peds = peds;
+  window.__cars = cars;
+  window.__carUTurns = () => carUTurns;
+  window.__crossD = crossD;
+  window.__legMesh = legMesh;
+  window.__armMesh = armMesh;
+  window.__hiddenFromPlayer = hiddenFromPlayer;
   window.__headMeshes = headMeshes;
+  window.__p4 = { bumps: bumpN, kiosks: kioskN, cableVerts: cablePts.length / 3, zoneAt, kioskSpots };
 }
 
 /* ------------------------------------------------------------------ route + minimap */
@@ -2305,6 +3076,145 @@ function findPath(sx, sz, tx, tz) {
   return out;
 }
 
+/* ------------------------------------------------------------------ Phase 3: graph router (road-graph.js)
+   A* over ROAD_GRAPH nodes/edges, alongside the grid findPath above. The
+   graph is built from the same streets.js data (tools/build_road_graph.py),
+   so its geometry matches the rendered roads exactly. Streets are two-way
+   in-game, so every edge is traversable in both directions. Snap radius is
+   generous (250 m) because fares/landmarks can sit off-road (yards,
+   squares); the returned path is anchored at the exact start/end points,
+   like findPath. If the graph has no route (disconnected component),
+   ensureRoute falls back to the grid router. */
+const USE_GRAPH_ROUTE = true; /* headless comparison 2026-12-16: graph is equal-or-better than the grid router on all 6 sample pairs (spawn->mall 854 m vs grid 785 m; mall->shoun 1734 vs 1690; metwally->bakry 3236 vs 3223; shami->talaat 2089 vs 2226) and the grid router returns [] on the two long pairs (spawn->new station, spawn->clock tower) where the graph finds a route. Grid stays as fallback when the graph has no route. */
+let graphAdj = null;   /* node idx -> [{to, len, pts}] */
+let graphNodes = null; /* [{x, z}] */
+if (typeof ROAD_GRAPH !== 'undefined') {
+  graphNodes = ROAD_GRAPH.nodes;
+  const graphNodeId = new Map();
+  graphNodes.forEach((n, i) => graphNodeId.set(n.id, i));
+  graphAdj = graphNodes.map(() => []);
+  for (const e of ROAD_GRAPH.edges) {
+    const a = graphNodeId.get(e.from), b = graphNodeId.get(e.to);
+    if (a === undefined || b === undefined) continue;
+    let len = 0;
+    const cum = [0];
+    for (let i = 0; i < e.points.length - 1; i++) {
+      len += Math.hypot(e.points[i + 1][0] - e.points[i][0], e.points[i + 1][1] - e.points[i][1]);
+      cum.push(len);
+    }
+    /* Phase 5 — traffic needs more than findPathGraph did: `cls` (road
+       class, for per-class speeds), `cum` (cumulative lengths, for walking
+       the edge), and each direction keeps its own point order (from its own
+       node to `to`) so a car can follow the edge without reversing arrays.
+       findPathGraph only reads to/len/pts, so it is unaffected. */
+    graphAdj[a].push({ to: b, len, pts: e.points, cls: e.roadClass, cum });
+    graphAdj[b].push({ to: a, len, pts: e.points.slice().reverse(), cls: e.roadClass, cum: cum.slice().reverse().map((v) => len - v) });
+  }
+}
+/* Phase 5 — intersection crossing points: graph nodes with 3+ edges are
+   junctions; snap each to its nearest street segment and record the
+   distance along that line, so peds can cross there as well as at zebras.
+   Merged with the zebra points, sorted, near-duplicates (< 5 m) dropped. */
+if (graphNodes) {
+  for (let ni = 0; ni < graphNodes.length; ni++) {
+    if (graphAdj[ni].length < 3) continue;
+    const n = graphNodes[ni];
+    const nr = nearestRoad(n.x, n.z, 12);
+    if (!nr || nr.seg.li === undefined) continue;
+    const segLen = Math.hypot(nr.seg.x2 - nr.seg.x1, nr.seg.z2 - nr.seg.z1);
+    crossD[nr.seg.li].push({ d: lineLen[nr.seg.li].cum[nr.seg.si] + nr.t * segLen, kind: 'x' });
+  }
+  for (const arr of crossD) {
+    arr.sort((a, b) => a.d - b.d);
+    for (let i = arr.length - 1; i > 0; i--) if (arr[i].d - arr[i - 1].d < 5) arr.splice(i, 1);
+  }
+}
+function nearestGraphNode(x, z, radius) {
+  if (!graphNodes) return -1;
+  let best = -1, bestD = radius || 250;
+  for (let i = 0; i < graphNodes.length; i++) {
+    const d = Math.hypot(graphNodes[i].x - x, graphNodes[i].z - z);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
+function findPathGraph(sx, sz, tx, tz) {
+  const s0 = nearestGraphNode(sx, sz, 250), t0 = nearestGraphNode(tx, tz, 250);
+  if (s0 < 0 || t0 < 0 || !graphAdj) return [];
+  const N = graphNodes.length;
+  const g = new Float64Array(N).fill(Infinity);
+  const from = new Int32Array(N).fill(-1);
+  const fromPts = new Array(N).fill(null); /* edge shape used to reach this node */
+  const closed = new Uint8Array(N);
+  const hf = [], hi = []; /* binary heap of (f, node) */
+  const push = (f, i) => {
+    hf.push(f); hi.push(i);
+    let k = hf.length - 1;
+    while (k > 0) {
+      const p = (k - 1) >> 1;
+      if (hf[p] <= hf[k]) break;
+      const tf = hf[p]; hf[p] = hf[k]; hf[k] = tf;
+      const ti = hi[p]; hi[p] = hi[k]; hi[k] = ti;
+      k = p;
+    }
+  };
+  const pop = () => {
+    const top = hi[0];
+    const lf = hf.pop(), li = hi.pop();
+    if (hf.length) {
+      hf[0] = lf; hi[0] = li;
+      let k = 0;
+      for (;;) {
+        const l = 2 * k + 1, r = l + 1;
+        let m = k;
+        if (l < hf.length && hf[l] < hf[m]) m = l;
+        if (r < hf.length && hf[r] < hf[m]) m = r;
+        if (m === k) break;
+        const tf = hf[m]; hf[m] = hf[k]; hf[k] = tf;
+        const ti = hi[m]; hi[m] = hi[k]; hi[k] = ti;
+        k = m;
+      }
+    }
+    return top;
+  };
+  const h = (i) => Math.hypot(graphNodes[i].x - graphNodes[t0].x, graphNodes[i].z - graphNodes[t0].z);
+  g[s0] = 0; push(h(s0), s0);
+  let found = false, pops = 0;
+  while (hf.length && pops < 20000) {
+    const cur = pop(); pops++;
+    if (closed[cur]) continue;
+    closed[cur] = 1;
+    if (cur === t0) { found = true; break; }
+    for (const e of graphAdj[cur]) {
+      const ng = g[cur] + e.len;
+      if (ng < g[e.to]) {
+        g[e.to] = ng; from[e.to] = cur; fromPts[e.to] = e.pts;
+        push(ng + h(e.to), e.to);
+      }
+    }
+  }
+  if (!found) return [];
+  const chain = [];
+  let cur = t0;
+  while (cur >= 0) { chain.push(cur); cur = from[cur]; if (chain.length > 4000) break; }
+  chain.reverse();
+  const out = [{ x: sx, z: sz }];
+  for (let i = 1; i < chain.length; i++) {
+    const pts = fromPts[chain[i]];
+    if (!pts) continue;
+    const a = graphNodes[chain[i - 1]], b = graphNodes[chain[i]];
+    const fwd = Math.hypot(pts[0][0] - a.x, pts[0][1] - a.z) <= Math.hypot(pts[pts.length - 1][0] - a.x, pts[pts.length - 1][1] - a.z);
+    const seq = fwd ? pts : pts.slice().reverse();
+    for (let j = 0; j < seq.length; j++) {
+      const last = out[out.length - 1];
+      if (Math.hypot(seq[j][0] - last.x, seq[j][1] - last.z) > 0.5) out.push({ x: seq[j][0], z: seq[j][1] });
+    }
+  }
+  const last = out[out.length - 1];
+  if (Math.hypot(tx - last.x, tz - last.z) > 0.5) out.push({ x: tx, z: tz });
+  return out;
+}
+
 let routePts = [], routeKey = '', routeAt = 0, routeStart = null;
 function ensureRoute(now) {
   /* Free roam and chase have no destination: no route line, no target dot. */
@@ -2315,12 +3225,29 @@ function ensureRoute(now) {
   if (now - routeAt < 900) return;
   routeKey = key; routeAt = now;
   routeStart = { x: player.x, z: player.z };
-  routePts = findPath(player.x, player.z, game.tx, game.tz);
+  /* Phase 3: graph router first when enabled; grid router stays as fallback
+     (graph returns [] when start/end sit in different components). */
+  let rp = [];
+  if (USE_GRAPH_ROUTE && graphNodes) rp = findPathGraph(player.x, player.z, game.tx, game.tz);
+  if (!rp.length) rp = findPath(player.x, player.z, game.tx, game.tz);
+  routePts = rp;
 }
 
 const mmCanvas = $('minimap');
 const mctx = mmCanvas.getContext('2d');
 let mmSize = 126, mmDpr = 1;
+/* Phase 4 — collapsible minimap: tap the map to shrink it to a small dot
+   (route/target keep rendering when expanded); state persists in SET. */
+function applyMinimapCollapsed() {
+  $('minimap-wrap').classList.toggle('collapsed', !!SET.mmCollapsed);
+  if (!SET.mmCollapsed) sizeMinimap();
+}
+function toggleMinimap() {
+  SET.mmCollapsed = !SET.mmCollapsed;
+  saveSET();
+  applyMinimapCollapsed();
+}
+$('minimap-wrap').addEventListener('click', toggleMinimap);
 function sizeMinimap() {
   const r = mmCanvas.getBoundingClientRect();
   mmDpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -2540,7 +3467,7 @@ $('s-musicfile').addEventListener('change', async (e) => {
   if (!f) return;
   useTrack(f, f.name);
   await idbPut('music', { blob: f, name: f.name });
-  toast('التراك اتضاف: ' + f.name, 'good');
+  toast('اتضاف: ' + f.name, 'good');
 });
 $('s-musicclear').addEventListener('click', async () => {
   musicEl.pause();
@@ -2554,6 +3481,7 @@ $('s-musicclear').addEventListener('click', async () => {
 });
 
 sizeMinimap();
+applyMinimapCollapsed();
 window.addEventListener('resize', sizeMinimap);
 loadMusic();
 
@@ -2582,7 +3510,7 @@ loadMusic();
     const geo = new THREE.PlaneGeometry(BILLBOARD_W, BILLBOARD_H);
     const mat = new THREE.MeshBasicMaterial({ map: tex });
     const board = new THREE.Mesh(geo, mat);
-    const fx = Math.cos(player.ang), fz = Math.sin(player.ang);
+    const fx = Math.sin(player.ang), fz = Math.cos(player.ang);
     const rx = -fz, rz = fx; /* right of the driving direction */
     board.position.set(player.x + fx * BILLBOARD_FWD + rx * BILLBOARD_SIDE, BILLBOARD_Y, player.z + fz * BILLBOARD_FWD + rz * BILLBOARD_SIDE);
     board.rotation.y = Math.atan2(-rx, -rz); /* face the road */
@@ -2602,6 +3530,14 @@ loadMusic();
 if (location.hash.indexOf('dev') >= 0) {
   window.__route = () => routePts;
   window.__findPath = findPath;
+  window.__roadGraph = (typeof ROAD_GRAPH !== 'undefined') ? ROAD_GRAPH : null;
+  window.__graphAdj = graphAdj;
+  window.__edgeAt = edgeAt;
+  window.__lineAt = lineAt;
+  window.__destinations = (typeof DESTINATIONS !== 'undefined') ? DESTINATIONS : null;
+  window.__findPathGraph = findPathGraph;
+  window.__nearestDestination = nearestDestination;
+  window.__routeMode = () => (USE_GRAPH_ROUTE && graphNodes) ? 'graph' : 'grid';
   window.__music = musicEl;
   window.__useTrack = useTrack;
   window.__minimap = mmCanvas;

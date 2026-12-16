@@ -1,0 +1,132 @@
+// destinations.js — fare destinations for Toktok El Mahalla.
+// SEPARATE layer: place names live here, NOT in the street geometry.
+// Built by tools/build_destinations.py from verified repo sources only
+// (map-pins.md, landmarks-research.md, streets.js POIS). No Google Maps
+// data, no invented coordinates. Entries with verified:false have only
+// approximate (~) coordinates in the research files.
+// Units: lat/lon as given; x/z in game metres (x east / z south,
+// origin lat 30.9724, lon 31.1683) — same projection as streets.js.
+// Format: DESTINATIONS = [{id, name, category, lat, lon, x, z, source, verified}].
+const DESTINATIONS = [
+  {
+    "id": "shishiny-mall",
+    "name": "مول الشيشيني",
+    "category": "mall",
+    "lat": 30.977857,
+    "lon": 31.168528,
+    "x": 21.8,
+    "z": -603.2,
+    "source": "landmarks-research.md §1 (mall site + listings; Moheb St pin preferred over the Shaabiya-side geocoder conflict)",
+    "verified": true
+  },
+  {
+    "id": "train-station",
+    "name": "محطة القطار",
+    "category": "train_station",
+    "lat": 30.969,
+    "lon": 31.169,
+    "x": 66.8,
+    "z": 375.8,
+    "source": "landmarks-research.md §2 (El Mahatta Sq., Tanta–Mansoura road)",
+    "verified": false
+  },
+  {
+    "id": "new-station",
+    "name": "الموقف الجديد",
+    "category": "bus_station",
+    "lat": 30.956668,
+    "lon": 31.147079,
+    "x": -2025.1,
+    "z": 1739.0,
+    "source": "map-pins.md §1 — CONFIRMED (Meta Places \"موقف سيارات المحلة الكبرى\"); also POIS in streets.js",
+    "verified": true
+  },
+  {
+    "id": "shami-mosque",
+    "name": "مسجد الشامي",
+    "category": "mosque",
+    "lat": 30.9828125,
+    "lon": 31.1806875,
+    "x": 1182.1,
+    "z": -1151.0,
+    "source": "map-pins.md §4 — CONFIRMED by Ahmed via plus code X5MJ+47; also POIS in streets.js",
+    "verified": true
+  },
+  {
+    "id": "metwally-mosque",
+    "name": "مسجد المتولي",
+    "category": "mosque",
+    "lat": 30.97306,
+    "lon": 31.16261,
+    "x": -543.0,
+    "z": -73.0,
+    "source": "landmarks-research.md §5 (Mamluk, 1407–1410, registered antiquity No. 10357)",
+    "verified": true
+  },
+  {
+    "id": "ghazl-stadium",
+    "name": "ستاد غزل المحلة",
+    "category": "stadium",
+    "lat": 30.9606,
+    "lon": 31.1725,
+    "x": 400.8,
+    "z": 1304.4,
+    "source": "landmarks-research.md §6 (map-pins.md gives 30.960556, 31.172778 — same place, ~25 m away)",
+    "verified": true
+  },
+  {
+    "id": "clock-tower",
+    "name": "برج الساعة",
+    "category": "clock_tower",
+    "lat": 30.961,
+    "lon": 31.172,
+    "x": 353.1,
+    "z": 1260.2,
+    "source": "landmarks-research.md §8 (Misr Spinning & Weaving clock tower, beside the stadium)",
+    "verified": false
+  },
+  {
+    "id": "talaat-harb-square",
+    "name": "ميدان طلعت حرب",
+    "category": "square",
+    "lat": 30.9705,
+    "lon": 31.1705,
+    "x": 209.9,
+    "z": 210.0,
+    "source": "landmarks-research.md §10 (in front of the factory gate; NO statue confirmed)",
+    "verified": true
+  },
+  {
+    "id": "shoun-square",
+    "name": "ميدان الشون",
+    "category": "square",
+    "lat": 30.9647,
+    "lon": 31.1628,
+    "x": -524.9,
+    "z": 851.2,
+    "source": "landmarks-research.md §11 (Reza Hafez flyover square, southern gateway)",
+    "verified": true
+  },
+  {
+    "id": "bakry-station",
+    "name": "محطة منشية البكري",
+    "category": "train_station",
+    "lat": 30.9507,
+    "lon": 31.1527,
+    "x": -1488.7,
+    "z": 2398.7,
+    "source": "landmarks-research.md §12 (small halt on the Tanta–Mansoura line)",
+    "verified": false
+  },
+  {
+    "id": "baladeya-club",
+    "name": "نادي بلدية المحلة",
+    "category": "club",
+    "lat": 30.98113,
+    "lon": 31.17225,
+    "x": 376.9,
+    "z": -965.0,
+    "source": "map-pins.md §2 (north end of Shoukry El-Qawatli, ~40 m NW of the junction with El Galaa)",
+    "verified": true
+  }
+];
