@@ -20,7 +20,6 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="labels"></div>
 
 <div id="hud">
   <div class="hud-row">
@@ -78,7 +77,6 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
       </select>
     </div>
     <div class="srow"><span>الصوت</span><input type="checkbox" id="s-sound"></div>
-    <div class="srow"><span>أسماء الشوارع</span><input type="checkbox" id="s-labels"></div>
     <div class="srow"><span>أقصى سرعة (كم/س)</span><input type="range" id="s-topSpeed" min="30" max="90" step="5"><b class="sv"></b></div>
     <div class="srow"><span>خفة الدركسيون</span><input type="range" id="s-steering" min="0.6" max="2" step="0.05"><b class="sv"></b></div>
     <div class="srow"><span>مساعد الطريق (بيلف لوحده)</span><input type="checkbox" id="s-assist"></div>

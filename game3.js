@@ -11,7 +11,7 @@ const TAU = Math.PI * 2;
 const SET_DEFAULTS = {
   camHeight: 4.2, camDist: 9.4, camFov: 71,
   traffic: 10, pedCount: 20, peds: true,
-  tod: 'dusk', sound: true, labels: true,
+  tod: 'dusk', sound: true,
   topSpeed: 45, steering: 1.0, difficulty: 'easy', mode: 'fare',
   musicVol: 0.55, musicOn: true,
   quality: 'high', plTrack: 0, plShuffle: false,
@@ -109,16 +109,19 @@ const texAsphalt = makeTex(128, 128, (g, w, h) => {
   }
 });
 
+/* Sidewalk: reddish interlock pavers (authentic Egyptian street look) — a
+   strong contrast against the dark asphalt, readable even at dusk. */
 const texWalk = makeTex(128, 128, (g, w, h) => {
-  g.fillStyle = '#b8ae9b'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#9c5f46'; g.fillRect(0, 0, w, h);
   for (let i = 0; i < 1400; i++) {
-    const v = (Math.random() * 30) | 0;
-    g.fillStyle = 'rgba(' + (150 + v) + ',' + (140 + v) + ',' + (122 + v) + ',.55)';
+    const v = (Math.random() * 36) | 0;
+    g.fillStyle = 'rgba(' + (170 + v) + ',' + (110 + v) + ',' + (82 + v) + ',.5)';
     g.fillRect(Math.random() * w, Math.random() * h, 2, 2);
   }
-  g.strokeStyle = 'rgba(90,84,72,.45)'; g.lineWidth = 2;
+  g.strokeStyle = 'rgba(110,66,50,.6)'; g.lineWidth = 2;
   g.strokeRect(0, 0, w, h);
   g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.stroke();
+  g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
 });
 
 const texDirt = makeTex(128, 128, (g, w, h) => {
@@ -317,6 +320,27 @@ function nearestRoad(px, pz, radius) {
   return best;
 }
 
+/* Nearest NAMED street to a point (N3: the passenger says where he's going):
+   same spatial-grid scan as nearestRoad, but only segments with a name count.
+   Returns the name, or '' when nothing named is within radius. */
+function nearestNamedStreet(px, pz, radius) {
+  const rad = radius || 300;
+  const n = Math.max(1, Math.ceil(rad / SCELL));
+  const cx0 = Math.floor(px / SCELL), cz0 = Math.floor(pz / SCELL);
+  let best = '', bestD = Infinity;
+  for (let cx = cx0 - n; cx <= cx0 + n; cx++) for (let cz = cz0 - n; cz <= cz0 + n; cz++) {
+    const a = segGrid.get(cx + ',' + cz);
+    if (!a) continue;
+    for (const id of a) {
+      const s = segs[id];
+      if (!s.name) continue;
+      const r = segDist(px, pz, s);
+      if (r.d < bestD) { bestD = r.d; best = s.name; }
+    }
+  }
+  return bestD <= rad ? best : '';
+}
+
 function offsetPoly(pts, d) {
   const out = [];
   for (let i = 0; i < pts.length; i++) {
@@ -370,6 +394,10 @@ ground.rotation.x = -Math.PI / 2;
 ground.position.set(-536.5, -0.04, 818.0);
 scene.add(ground);
 
+/* Sidewalk height: clearly ABOVE the asphalt (0.21) so the kerb reads as a
+   real step up from the road — the old 0.17 sat below the asphalt and the
+   sidewalk blended into the road. */
+const SIDEWALK_Y = 0.28;
 const B_asphalt = newBuf(false), B_walk = newBuf(false), B_kerb = newBuf(false), B_dash = newBuf(false);
 for (const L of LINES) {
   const hw = L.w / 2;
@@ -388,7 +416,7 @@ for (const L of LINES) {
       { x: iR[i + 1].x, y, z: iR[i + 1].z }, { x: iR[i].x, y, z: iR[i].z },
       [[u0, 0], [u1, 0], [u1, 1], [u0, 1]], UP, null);
 
-    const wy = 0.17;
+    const wy = SIDEWALK_Y;
     const wmL = { x: (oL[i].x + iL[i].x + oL[i + 1].x + iL[i + 1].x) / 4, z: (oL[i].z + iL[i].z + oL[i + 1].z + iL[i + 1].z) / 4 };
     const wmR = { x: (oR[i].x + iR[i].x + oR[i + 1].x + iR[i + 1].x) / 4, z: (oR[i].z + iR[i].z + oR[i + 1].z + iR[i + 1].z) / 4 };
     const nrL = nearestRoad(wmL.x, wmL.z, 40), nrR = nearestRoad(wmR.x, wmR.z, 40);
@@ -405,11 +433,11 @@ for (const L of LINES) {
     const nl = { x: (iL[i].z - oL[i].z), y: 0, z: -(iL[i].x - oL[i].x) };
     const nr = { x: (oR[i].z - iR[i].z), y: 0, z: -(oR[i].x - iR[i].x) };
     if (okL) addQuad(B_kerb,
-      { x: iL[i].x, y: 0, z: iL[i].z }, { x: iL[i + 1].x, y: 0, z: iL[i + 1].z },
+      { x: iL[i].x, y: 0.21, z: iL[i].z }, { x: iL[i + 1].x, y: 0.21, z: iL[i + 1].z },
       { x: iL[i + 1].x, y: wy, z: iL[i + 1].z }, { x: iL[i].x, y: wy, z: iL[i].z },
       [[u0, 0], [u1, 0], [u1, 1], [u0, 1]], nl, null);
     if (okR) addQuad(B_kerb,
-      { x: iR[i].x, y: 0, z: iR[i].z }, { x: iR[i + 1].x, y: 0, z: iR[i + 1].z },
+      { x: iR[i].x, y: 0.21, z: iR[i].z }, { x: iR[i + 1].x, y: 0.21, z: iR[i + 1].z },
       { x: iR[i + 1].x, y: wy, z: iR[i + 1].z }, { x: iR[i].x, y: wy, z: iR[i].z },
       [[u0, 0], [u1, 0], [u1, 1], [u0, 1]], nr, null);
 
@@ -430,8 +458,8 @@ for (const L of LINES) {
 }
 
 const matAsphalt = new THREE.MeshStandardMaterial({ map: texAsphalt, roughness: 0.78, metalness: 0.02, color: 0xf2f2f8, side: THREE.DoubleSide });
-const matWalk = new THREE.MeshStandardMaterial({ map: texWalk, roughness: 0.95, color: 0xd9d2c4, side: THREE.DoubleSide });
-const matKerb = new THREE.MeshStandardMaterial({ color: 0xcfc8ba, roughness: 0.95, side: THREE.DoubleSide });
+const matWalk = new THREE.MeshStandardMaterial({ map: texWalk, roughness: 0.95, color: 0xffffff, side: THREE.DoubleSide });
+const matKerb = new THREE.MeshStandardMaterial({ color: 0xd8d8d8, roughness: 0.95, side: THREE.DoubleSide });
 const matDash = new THREE.MeshStandardMaterial({ color: 0xe8e2c8, roughness: 0.9, side: THREE.DoubleSide });
 scene.add(new THREE.Mesh(toGeom(B_asphalt), matAsphalt));
 scene.add(new THREE.Mesh(toGeom(B_walk), matWalk));
@@ -1592,8 +1620,12 @@ function updatePeds(dt) {
     p.phase = (p.phase || 0) + spd * dt * 5.2;
     const bob = Math.abs(Math.sin(p.phase)) * 0.045;
     const tilt = Math.sin(p.phase) * 0.05;
-    setInst(pedMesh, p.idx, p.x, p.z, ang, p.scaleY, bob, tilt, p.girth);
-    setInst(headMeshes[p.face], p.idx, p.x, p.z, ang, p.scaleY, bob, tilt, p.girth);
+    /* The ped body was tuned so its bottom sits at ~0.18, i.e. on the OLD
+       sidewalk (0.17). The raised sidewalk is 0.11 higher, so lift peds
+       standing on it; peds that fled off the sidewalk stay at ground level. */
+    const baseY = off <= LINES[p.li].w / 2 + 3.2 ? SIDEWALK_Y - 0.17 : 0;
+    setInst(pedMesh, p.idx, p.x, p.z, ang, p.scaleY, baseY + bob, tilt, p.girth);
+    setInst(headMeshes[p.face], p.idx, p.x, p.z, ang, p.scaleY, baseY + bob, tilt, p.girth);
   }
   pedMesh.instanceMatrix.needsUpdate = true;
   for (const m of headMeshes) m.instanceMatrix.needsUpdate = true;
@@ -1646,7 +1678,7 @@ function updatePolice(dt) {
 }
 
 /* ------------------------------------------------------------------ fares */
-const game = { money: 0, fares: 0, best: 0, state: 'pickup', tx: 0, tz: 0, timeLeft: 0, limit: 0, dist: 0, chaseT: 0, caughtT: 0 };
+const game = { money: 0, fares: 0, best: 0, state: 'pickup', tx: 0, tz: 0, timeLeft: 0, limit: 0, dist: 0, chaseT: 0, caughtT: 0, destName: '' };
 try { game.best = parseInt(localStorage.getItem('tuktuk3.best') || '0', 10) || 0; } catch (e) {}
 { const _b = $('best'); if (_b) _b.textContent = game.best; }
 
@@ -1695,6 +1727,7 @@ function newFare() {
   }
   const p = roadPointNear(60, 190);
   game.state = 'pickup'; game.tx = p.x; game.tz = p.z; game.timeLeft = 0; game.limit = 0;
+  game.destName = '';
   markPickup.position.set(p.x, 0, p.z); markPickup.visible = true;
   markDest.visible = false; passenger.visible = false;
   toast('راكب مستنيك في ' + Math.round(Math.hypot(p.x - player.x, p.z - player.z)) + ' متر', '');
@@ -1704,6 +1737,9 @@ function pickupFare() {
   const p = roadPointNear(150, 430);
   const d = Math.hypot(p.x - player.x, p.z - player.z);
   game.state = 'dropoff'; game.tx = p.x; game.tz = p.z;
+  /* N3: the passenger says where he's going — nearest named street to the
+     destination (within 300 m); falls back to just the distance. */
+  game.destName = nearestNamedStreet(p.x, p.z, 300);
   const D = diffParams();
   /* Rush hour: tighter timers on top of the difficulty params. */
   game.limit = SET.mode === 'rush' ? d / (D.timerDiv * 1.2) + D.timerBase * 0.7 : d / D.timerDiv + D.timerBase;
@@ -1711,7 +1747,7 @@ function pickupFare() {
   markPickup.visible = false;
   markDest.position.set(p.x, 0, p.z); markDest.visible = true;
   passenger.visible = true;
-  toast('يلا وصلّه!', 'good');
+  toast(game.destName ? '«ودّيني ' + game.destName + '» — ' + Math.round(d) + ' م' : 'يلا وصلّه! — ' + Math.round(d) + ' م', 'good');
   blip(660);
   updateTask();
 }
@@ -1833,7 +1869,9 @@ function updateTask() {
   if (game.state === 'free') elTask.textContent = 'طيران حر — سوق براحتك';
   else if (game.state === 'chase') elTask.textContent = 'اهرب من المرور! صمدت ' + Math.ceil(game.chaseT || 0) + ' / ' + CHASE_SURVIVE + ' ث';
   else if (game.state === 'pickup') elTask.textContent = SET.mode === 'rush' ? 'روح ناحية الراكب — زحمة!' : 'روح ناحية الراكب';
-  else if (game.state === 'dropoff') elTask.textContent = SET.mode === 'rush' ? 'وصّل الراكب — بسرعة!' : 'وصّل الراكب';
+  else if (game.state === 'dropoff') elTask.textContent = game.destName
+    ? (SET.mode === 'rush' ? 'وصّل الراكب — ' + game.destName + ' — بسرعة!' : 'وصّل الراكب — ' + game.destName)
+    : (SET.mode === 'rush' ? 'وصّل الراكب — بسرعة!' : 'وصّل الراكب');
   else if (game.state === 'over') elTask.textContent = SET.mode === 'fare' ? 'خلص الشيفت!' : 'خلص الجيم!';
   else elTask.textContent = 'وصّل الراكب';
 }
@@ -1884,52 +1922,14 @@ function updateHUD(dt) {
   elArrow.style.opacity = behind ? 0.75 : 1;
 }
 
-/* ------------------------------------------------------------------ street labels */
-const labelHost = $('labels');
-const labelEls = [];
-const seenNames = new Set();
-for (const L of LINES) {
-  if (!L.name || seenNames.has(L.name) || L.w < 9) continue;
-  seenNames.add(L.name);
-  const d = document.createElement('div');
-  d.className = 'slabel';
-  d.textContent = L.name;
-  d.style.display = 'none';
-  labelHost.appendChild(d);
-  const mid = L.pts[Math.floor(L.pts.length / 2)];
-  labelEls.push({ el: d, x: mid.x, z: mid.z, line: L });
-}
-/* POIs from streets.js: 3D marker + floating label (same DOM-label system) */
+/* POIs from streets.js: 3D ring+pin markers only (N4: the floating
+   street-name labels were removed — only the current street shows, in the
+   HUD bar via roadAhead). */
 if (typeof POIS !== 'undefined') {
   for (const p of POIS) {
     const m = makeMarker(p.kind === 'mosque' ? 0x9fb8ff : 0x7ee0a8);
     m.position.set(p.x, 0, p.z);
-    const d = document.createElement('div');
-    d.className = 'slabel'; d.textContent = p.n; d.style.display = 'none';
-    labelHost.appendChild(d);
-    labelEls.push({ el: d, x: p.x, z: p.z, line: null });
   }
-}
-function updateLabels() {
-  if (!SET.labels) { for (const l of labelEls) l.el.style.display = 'none'; return; }
-  const list = [];
-  for (const l of labelEls) {
-    const dx = l.x - player.x, dz = l.z - player.z;
-    const d2 = dx * dx + dz * dz;
-    if (d2 < 240 * 240) list.push({ l, d2 });
-  }
-  list.sort((a, b) => a.d2 - b.d2);
-  const show = new Set();
-  for (let i = 0; i < Math.min(5, list.length); i++) {
-    const { l } = list[i];
-    const p = new THREE.Vector3(l.x, 3.2, l.z).project(camera);
-    if (p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) continue;
-    l.el.style.display = 'block';
-    l.el.style.left = ((p.x * 0.5 + 0.5) * 100) + '%';
-    l.el.style.top = ((-p.y * 0.5 + 0.5) * 100) + '%';
-    show.add(l.el);
-  }
-  for (const l of labelEls) if (!show.has(l.el)) l.el.style.display = 'none';
 }
 
 /* ------------------------------------------------------------------ audio */
@@ -1993,7 +1993,7 @@ $('horn').addEventListener('pointerdown', (e) => { e.preventDefault(); horn(); }
 
 /* ------------------------------------------------------------------ dashboard */
 (function dashboard() {
-  const ids = ['camHeight', 'camDist', 'camFov', 'traffic', 'pedCount', 'peds', 'tod', 'sound', 'labels', 'topSpeed', 'steering', 'musicVol', 'musicOn', 'quality', 'assist'];
+  const ids = ['camHeight', 'camDist', 'camFov', 'traffic', 'pedCount', 'peds', 'tod', 'sound', 'topSpeed', 'steering', 'musicVol', 'musicOn', 'quality', 'assist'];
   function paintDiff() {
     document.querySelectorAll('[data-diff]').forEach((b) => b.classList.toggle('on', b.dataset.diff === SET.difficulty));
   }
@@ -2145,7 +2145,6 @@ function frame(now) {
     updateAudio();
   }
   updateCamera(dt);
-  updateLabels();
   updateHUD(dt);
   ensureRoute(now);
   drawMinimap(now);
