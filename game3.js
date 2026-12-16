@@ -42,6 +42,63 @@ SET.mmCollapsed = !!SET.mmCollapsed;
 SET.sfx = SET.sfx !== false;
 SET.fog = !!SET.fog;
 
+/* ------------------------------------------------------------------ player profile + garage (N6) */
+/* Local player profile: virtual in-game money ONLY — no real payments, no
+   accounts, no server. Earnings from a shift/rush run are banked into the
+   wallet when the run ends (see endRun) and persist across sessions. */
+const PLAYER_KEY = 'tuktuk3.player.v1';
+const PLAYER_DEFAULTS = {
+  name: 'أسطى', wallet: 0, shifts: 0,
+  owned: ['tuk1'], activeVehicle: 'tuk1',
+  colors: ['yellow'], activeColor: 'yellow'
+};
+let PLAYER = Object.assign({}, PLAYER_DEFAULTS);
+try {
+  const _pr = localStorage.getItem(PLAYER_KEY);
+  if (_pr) Object.assign(PLAYER, JSON.parse(_pr));
+} catch (e) {}
+/* Validate a hand-edited / older save so a bad value can never break the game. */
+if (typeof PLAYER.name !== 'string' || !PLAYER.name.trim()) PLAYER.name = 'أسطى';
+PLAYER.name = PLAYER.name.trim().slice(0, 20);
+PLAYER.wallet = Math.max(0, Math.floor(Number(PLAYER.wallet)) || 0);
+PLAYER.shifts = Math.max(0, Math.floor(Number(PLAYER.shifts)) || 0);
+if (!Array.isArray(PLAYER.owned) || PLAYER.owned.indexOf('tuk1') < 0) PLAYER.owned = ['tuk1'];
+if (PLAYER.owned.indexOf(PLAYER.activeVehicle) < 0) PLAYER.activeVehicle = 'tuk1';
+if (!Array.isArray(PLAYER.colors) || PLAYER.colors.indexOf('yellow') < 0) PLAYER.colors = ['yellow'];
+if (PLAYER.colors.indexOf(PLAYER.activeColor) < 0) PLAYER.activeColor = 'yellow';
+function savePlayer() {
+  try { localStorage.setItem(PLAYER_KEY, JSON.stringify(PLAYER)); } catch (e) {}
+}
+
+/* Garage catalogue. Prices are tuned to a shift paying ~60–90 ج (3 fares):
+   a paint job after ~2–3 shifts, the second tuk-tuk after ~13 shifts, the
+   taxi after ~35 shifts. speedMult/steerMult multiply the difficulty base
+   (SET.topSpeed / SET.steering) — see effTopSpeed/effSteering. */
+const PAINTS = [
+  { id: 'yellow', name: 'أصفر', hex: 0xf2c245, css: '#f2c245', price: 0 },
+  { id: 'green', name: 'أخضر', hex: 0x2e8b57, css: '#2e8b57', price: 150 },
+  { id: 'blue', name: 'أزرق', hex: 0x2f6fb0, css: '#2f6fb0', price: 200 },
+  { id: 'red', name: 'أحمر', hex: 0xc0392b, css: '#c0392b', price: 250 }
+];
+/* Passenger seat/ground/mid are local coords inside the vehicle (the
+   boarding walk is relative to the vehicle — see startBoarding). */
+const VEHICLES = {
+  tuk1: { id: 'tuk1', name: 'توكتوك أصفر', desc: 'توكتوكك الأصلي — متوازن', price: 0,
+    speedMult: 1, steerMult: 1, kind: 'tuk',
+    seat: { x: 0.34, y: 1.3, z: -0.7 }, ground: { x: 2.1, y: 0.42, z: -0.7 }, mid: { x: 0.6, y: 0.42, z: -0.7 } },
+  tuk2: { id: 'tuk2', name: 'توكتوك أخضر سريع', desc: 'أسرع شوية ولفّته أخف', price: 900,
+    speedMult: 1.15, steerMult: 1.1, kind: 'tuk',
+    seat: { x: 0.34, y: 1.3, z: -0.7 }, ground: { x: 2.1, y: 0.42, z: -0.7 }, mid: { x: 0.6, y: 0.42, z: -0.7 } },
+  taxi: { id: 'taxi', name: 'تاكسي المحلة', desc: 'عربية سيدان — أسرع بكتير بس لفّتها أوسع', price: 2500,
+    speedMult: 1.35, steerMult: 0.8, kind: 'taxi',
+    seat: { x: 0.35, y: 0.85, z: -0.95 }, ground: { x: 2.1, y: 0.42, z: -0.95 }, mid: { x: 0.7, y: 0.42, z: -0.95 } }
+};
+function vehDef() { return VEHICLES[PLAYER.activeVehicle] || VEHICLES.tuk1; }
+/* Effective speed/steering: difficulty base × active vehicle. Capped so the
+   taxi on hard (65 × 1.35) does not turn into a rocket. */
+function effTopSpeed() { return Math.min(95, SET.topSpeed * vehDef().speedMult); }
+function effSteering() { return SET.steering * vehDef().steerMult; }
+
 /* Difficulty presets (Phase 2). Easy bundles the gentler values; normal is
    the pre-Phase-2 behaviour; hard is tighter + faster. SET.topSpeed stays the
    live speed value (the slider can override it); picking a preset resets it
@@ -54,8 +111,10 @@ const DIFFICULTY = {
 function diffParams() { return DIFFICULTY[SET.difficulty] || DIFFICULTY.easy; }
 if (!DIFFICULTY[SET.difficulty]) SET.difficulty = 'easy';
 /* Game modes (Phase 6): 'fare' = normal 3-fare shift, 'free' = free roam,
-   'chase' = outrun the police, 'rush' = rush hour. Old saves have no mode. */
-const MODES = ['fare', 'free', 'chase', 'rush'];
+   'chase' = outrun the police, 'rush' = rush hour, 'tour' = landmark tour
+   (N1: drive to each of the 13 modelled landmarks in turn, no timer, no
+   fares). Old saves have no mode. */
+const MODES = ['fare', 'free', 'chase', 'rush', 'tour'];
 if (!MODES.includes(SET.mode)) SET.mode = 'fare';
 /* Rush hour: 5 fares to win, one timed-out fare ends the run. Chase: survive
    CHASE_SURVIVE seconds; a police car within CHASE_CATCH_DIST for
@@ -179,28 +238,31 @@ function drawFacade(g, w, h, plan) {
   }
   const sy = h * (1 - plan.vShop);
   g.fillStyle = '#2a2e36'; g.fillRect(0, sy, w, h - sy);
-  for (let i = 0; i < 4; i++) {
-    const x = i * (w / 4);
+  /* Phase 8 — 3 big signs per texture width (was 4 small ones): with the
+     shop band mapped to a fixed 3 m and repeating only every ~7 m, each sign
+     is ~2.3 m wide on the wall and readable from the street. */
+  for (let i = 0; i < 3; i++) {
+    const x = i * (w / 3);
     g.fillStyle = plan.shopCols[(i * 3 + 1) % plan.shopCols.length];
-    g.fillRect(x + 2, sy + 2, w / 4 - 4, h * 0.055);
-    g.fillStyle = '#f5efdf'; g.font = 'bold 13px sans-serif'; g.textAlign = 'center';
+    g.fillRect(x + 2, sy + 2, w / 3 - 4, h * 0.055);
+    g.fillStyle = '#f5efdf'; g.font = 'bold 17px sans-serif'; g.textAlign = 'center';
     /* Phase 4 — sign text is drawn mirrored: the building-face quads map
        texture-u in the opposite direction from a standard box (u increases
        toward the viewer's left on every face — the opposite of
        BoxGeometry), so unmirrored text reads backwards on the wall.
        Drawing it mirrored here un-mirrors it on the facade. Windows,
        awnings and strips are symmetric, so only the text needs this. */
-    const _tx = x + w / 8, _ty = sy + h * 0.048;
+    const _tx = x + w / 6, _ty = sy + h * 0.048;
     g.save(); g.translate(2 * _tx, 0); g.scale(-1, 1);
     g.fillText(plan.signWords[(i + plan.cols) % plan.signWords.length], _tx, _ty);
     g.restore();
     if (plan.awning) {
-      for (let s = 0; s < 6; s++) { g.fillStyle = s % 2 ? '#e8e2d2' : '#7a3f3a'; g.fillRect(x + 3 + s * (w / 24), sy + h * 0.058, w / 24, h * 0.045); }
+      for (let s = 0; s < 6; s++) { g.fillStyle = s % 2 ? '#e8e2d2' : '#7a3f3a'; g.fillRect(x + 3 + s * (w / 18), sy + h * 0.058, w / 18, h * 0.045); }
     }
     g.fillStyle = 'rgba(12,14,20,.82)';
-    g.fillRect(x + 6, sy + h * 0.065, w / 4 - 12, h * 0.07);
+    g.fillRect(x + 6, sy + h * 0.065, w / 3 - 12, h * 0.07);
     g.fillStyle = 'rgba(255,214,150,.45)';
-    g.fillRect(x + 9, sy + h * 0.072, w / 4 - 18, h * 0.035);
+    g.fillRect(x + 9, sy + h * 0.072, w / 3 - 18, h * 0.035);
   }
   g.fillStyle = '#ece7dd'; g.fillRect(w * 0.88, h * 0.88, w * 0.12, h * 0.12);
 }
@@ -208,7 +270,9 @@ const FACADE_VARIANTS = [
   makeFacadePlan(4, 3, {}),                                                              // classic
   makeFacadePlan(3, 2, { awning: true, shopCols: ['#3c4f7a', '#2f5f4a', '#5c3f5e', '#4a4a52'] }), // wide windows + striped awnings
   makeFacadePlan(5, 4, { shopCols: ['#2f5f4a', '#3c4f7a', '#7a3f3a', '#2f5f4a'] }),       // dense small windows
-  makeFacadePlan(4, 3, { shutters: true, shopCols: ['#7a3f3a', '#8a6a33', '#7a3f3a', '#5c3f5e'] }) // shutters
+  makeFacadePlan(4, 3, { shutters: true, shopCols: ['#7a3f3a', '#8a6a33', '#7a3f3a', '#5c3f5e'] }), // shutters
+  makeFacadePlan(6, 5, { shutters: true, shopCols: ['#5c3f5e', '#2f5f4a', '#7a3f3a', '#3c4f7a'] }), // old-city dense
+  makeFacadePlan(3, 4, { awning: true, shopCols: ['#8a6a33', '#7a3f3a', '#2f5f4a', '#4a4a52'] })  // tower, tall windows
 ];
 const texFacades = FACADE_VARIANTS.map((p) => makeTex(256, 256, (g, w, h) => drawFacade(g, w, h, p)));
 const texEmissives = FACADE_VARIANTS.map((p) => makeTex(256, 256, (g, w, h) => {
@@ -219,9 +283,9 @@ const texEmissives = FACADE_VARIANTS.map((p) => makeTex(256, 256, (g, w, h) => {
     g.fillRect(q.u * w, (1 - q.v - q.h) * h, q.w * w, q.h * h);
   }
   const sy = h * (1 - p.vShop);
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 3; i++) {
     g.fillStyle = 'rgba(255,206,140,.85)';
-    g.fillRect(i * (w / 4) + 9, sy + h * 0.072, w / 4 - 18, h * 0.035);
+    g.fillRect(i * (w / 3) + 9, sy + h * 0.072, w / 3 - 18, h * 0.035);
   }
 }));
 
@@ -544,8 +608,15 @@ scene.add(new THREE.Mesh(toGeom(B_kerb), matKerb));
 scene.add(new THREE.Mesh(toGeom(B_dash), matDash));
 
 /* ------------------------------------------------------------------ buildings */
+/* Phase 8 — wider, less beige: faded terracotta / ochre / teal / dusty rose /
+   steel blue / sage next to the old beige + blue / green / whitewash, so
+   neighbouring buildings actually read as different colours from the chase
+   camera instead of one beige mass. All still muted, sun-faded Egyptian
+   street colours — nothing saturated enough to look cartoonish. */
 const WALLS_OK = [0xd7c6a8, 0xc9b596, 0xbda98c, 0xe0d2b8, 0xbfae94, 0xcdb9a0, 0xa8917a, 0xd2bfa2,
-  0x9fb4b8, 0x8fa8a0, 0xe8e4da, 0xa8b8c8, 0x7d9b8a, 0xd8cfc0, 0xb8c4b0, 0xc8d4dc]; // + faded blues / greens / whitewash
+  0x9fb4b8, 0x8fa8a0, 0xe8e4da, 0xa8b8c8, 0x7d9b8a, 0xd8cfc0, 0xb8c4b0, 0xc8d4dc,
+  0xb0705a, 0xc8a86a, 0x7a9a8a, 0x8a7a9a, 0x6a8a9a, 0xd8c86a, 0xa85a5a, 0x9a8a6a,
+  0x5a7a8a, 0xc09070, 0x8a9a6a, 0xb08a7a, 0x7a8a9a, 0xd8b878];
 const obbs = [];
 const bGrid = new Map();
 const BCELL = 30;
@@ -575,7 +646,7 @@ function bNear(x, z, r) {
 /* deterministic per-building pick, so the city looks the same every load */
 function hash01(x, z) { const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453; return s - Math.floor(s); }
 
-/* one merged buffer per facade variant (still 4 draw calls total, no per-building meshes) */
+/* one merged buffer per facade variant (still 6 draw calls total, no per-building meshes) */
 const B_bld = FACADE_VARIANTS.map(() => newBuf(true));
 const _c = new THREE.Color();
 /* plain-plaster UV (roof corner of every facade texture) for untextured parts */
@@ -595,84 +666,210 @@ function addBox(B, cx, cz, w, h, d, ang, y0, col) {
   addQuad(B, V(D, y0), V(A, y0), V(A, y1), V(D, y1), UV_PLAIN, { x: -n2.x, y: 0, z: -n2.z }, col);
   addQuad(B, V(A, y1), V(Bp, y1), V(C, y1), V(D, y1), UV_PLAIN, UP, col.clone().multiplyScalar(0.85));
 }
-function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN, zone) {
+/* Phase 8 — one textured box, optionally an upper tier of a setback building:
+   o.y0 = base height (0 for a ground box), o.top = false for a lower tier
+   (no roof props — the upper tier owns the roof), o.street = false for an
+   L-wing (its street face is hidden behind the main box, so no balcony or
+   awning there), o.totalH = full building height for the collision OBB. */
+function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN, zone, o) {
   const B = B_bld[vi || 0];
+  const y0 = (o && o.y0) || 0, top = !o || o.top !== false, street = !o || o.street !== false;
   const c = Math.cos(ang), s = Math.sin(ang);
   const P = (lx, lz) => ({ x: cx + lx * c - lz * s, z: cz + lx * s + lz * c });
   const hw = w / 2, hd = d / 2;
   const A = P(-hw, -hd), Bp = P(hw, -hd), C = P(hw, hd), D = P(-hw, hd);
-  const col = _c.setHex(hex).multiplyScalar(rand(0.86, 1.06)).clone();
-  const y1 = h, y0 = 0;
-  const uw = Math.max(1, Math.round(w / 3.4)), ud = Math.max(1, Math.round(d / 3.4));
+  const col = _c.setHex(hex).multiplyScalar(rand(0.8, 1.12)).clone();
+  const y1 = y0 + h;
   const V = (p, y) => ({ x: p.x, y, z: p.z });
   const n1 = { x: -s, y: 0, z: c }, n2 = { x: c, y: 0, z: s };
-  addQuad(B, V(A, y0), V(Bp, y0), V(Bp, y1), V(A, y1), [[0, 0], [uw, 0], [uw, 1], [0, 1]], { x: -n1.x, y: 0, z: -n1.z }, col);
-  addQuad(B, V(Bp, y0), V(C, y0), V(C, y1), V(Bp, y1), [[0, 0], [ud, 0], [ud, 1], [0, 1]], n2, col);
-  addQuad(B, V(C, y0), V(D, y0), V(D, y1), V(C, y1), [[0, 0], [uw, 0], [uw, 1], [0, 1]], n1, col);
-  addQuad(B, V(D, y0), V(A, y0), V(A, y1), V(D, y1), [[0, 0], [ud, 0], [ud, 1], [0, 1]], { x: -n2.x, y: 0, z: -n2.z }, col);
+  /* Phase 8 — split faces: the ground-floor shop band is a fixed 3 m tall
+     (was 16% of the building height, so 1 m on a house and 4 m on a tower)
+     and its signs repeat every ~7 m (was every 3.4 m like the windows, so
+     16 tiny signs per face). The window band above it keeps the old repeat.
+     Upper tiers have no shop band (plain window UVs). Factory sheds get a
+     plain-plaster ground band instead of shops. */
+  const shopH = (y0 === 0) ? Math.min(3.0, h * 0.45) : 0;
+  const hasShop = shopH > 0 && zone !== 'fact';
+  /* one side face (pA->pB, length L, outward normal nrm). split=true splits
+     it into a fixed 3 m shop band + a window band; split=false keeps the old
+     single quad (shop strip at 16% of the height). Only the +-z faces
+     (street-facing + back) are split — the side faces keep the old mapping,
+     which halves the extra triangles vs splitting all four. */
+  function sideFace(pA, pB, L, nrm, split) {
+    const u = Math.max(1, Math.round(L / 3.4)), sU = Math.max(1, Math.round(L / 7));
+    if (split && shopH > 0) {
+      addQuad(B, V(pA, y0), V(pB, y0), V(pB, y0 + shopH), V(pA, y0 + shopH),
+        hasShop ? [[0, 0], [sU, 0], [sU, 0.16], [0, 0.16]] : UV_PLAIN, nrm, col);
+      addQuad(B, V(pA, y0 + shopH), V(pB, y0 + shopH), V(pB, y1), V(pA, y1),
+        [[0, 0.16], [u, 0.16], [u, 1], [0, 1]], nrm, col);
+    } else if (shopH > 0) {
+      addQuad(B, V(pA, y0), V(pB, y0), V(pB, y1), V(pA, y1),
+        [[0, 0], [u, 0], [u, 1], [0, 1]], nrm, col);
+    } else {
+      addQuad(B, V(pA, y0), V(pB, y0), V(pB, y1), V(pA, y1),
+        [[0, 0.16], [u, 0.16], [u, 1], [0, 1]], nrm, col);
+    }
+  }
+  sideFace(A, Bp, w, { x: -n1.x, y: 0, z: -n1.z }, true);
+  sideFace(Bp, C, d, n2, false);
+  sideFace(C, D, w, n1, true);
+  sideFace(D, A, d, { x: -n2.x, y: 0, z: -n2.z }, false);
   addQuad(B, V(A, y1), V(Bp, y1), V(C, y1), V(D, y1), [[0.9, 0.9], [0.99, 0.9], [0.99, 0.99], [0.9, 0.99]], UP, col.clone().multiplyScalar(0.8));
-  /* roof props (seeded): water tank / AC unit / satellite dish */
+  /* roof: a cornice slab (slightly overhanging roof edge, very Egyptian)
+     on a few buildings, then roof props on top of it when present. */
+  let roofY = y1;
+  if (top && hash01(cx + 5.9, cz - 3.3) < 0.15) {
+    addBox(B, cx, cz, w + 0.4, 0.35, d + 0.4, ang, y1, col.clone().multiplyScalar(0.92));
+    roofY = y1 + 0.35;
+  }
+  /* roof props (seeded): water tank / AC unit / satellite dish, sometimes two */
   const r1 = hash01(cx + 3.1, cz - 7.7);
-  if (r1 < 0.55) {
+  if (top && r1 < 0.72) {
     const tx = cx + (hash01(cx, cz + 1.3) - 0.5) * w * 0.4, tz = cz + (hash01(cx + 9.2, cz) - 0.5) * d * 0.4;
-    if (r1 < 0.3) addBox(B, tx, tz, 1.5, 1.5, 1.5, ang, h, new THREE.Color(0x3a4148));
-    else if (r1 < 0.45) addBox(B, tx, tz, 1.0, 0.6, 0.8, ang, h, new THREE.Color(0xb9bcbe));
-    else { addBox(B, tx, tz, 0.12, 1.0, 0.12, ang, h, new THREE.Color(0x555555)); addBox(B, tx, tz, 0.9, 0.12, 0.9, ang + 0.6, h + 0.9, new THREE.Color(0xd8d8d8)); }
+    if (r1 < 0.3) addBox(B, tx, tz, 1.5, 1.5, 1.5, ang, roofY, new THREE.Color(0x3a4148));
+    else if (r1 < 0.45) addBox(B, tx, tz, 1.0, 0.6, 0.8, ang, roofY, new THREE.Color(0xb9bcbe));
+    else { addBox(B, tx, tz, 0.12, 1.0, 0.12, ang, roofY, new THREE.Color(0x555555)); addBox(B, tx, tz, 0.9, 0.12, 0.9, ang + 0.6, roofY + 0.9, new THREE.Color(0xd8d8d8)); }
+    if (r1 > 0.55) {
+      const tx2 = cx + (hash01(cx - 2.4, cz + 8.8) - 0.5) * w * 0.4, tz2 = cz + (hash01(cx + 7.7, cz - 4.1) - 0.5) * d * 0.4;
+      if (r1 < 0.62) addBox(B, tx2, tz2, 1.0, 0.6, 0.8, ang, roofY, new THREE.Color(0xb9bcbe));
+      else { addBox(B, tx2, tz2, 0.12, 1.0, 0.12, ang, roofY, new THREE.Color(0x555555)); addBox(B, tx2, tz2, 0.9, 0.12, 0.9, ang + 0.6, roofY + 0.9, new THREE.Color(0xd8d8d8)); }
+    }
   }
-  /* balcony slab on the street-facing facade (faceN) when known, else a seeded face — plus a ground-floor awning strip */
+  /* Phase 8 — balconies on the STREET-facing facade. The old code picked the
+     face from the local +x normal but offset along local z, so balconies
+     landed on a side face (and on diagonal streets, on the back). Buildings
+     now sit square to the road (local z = road normal), so the street face
+     is the +-z face whose outward normal (-s, c) points at faceN. One slab
+     per building at most (a railing + stacked balconies cost ~40 tris each
+     and blew the triangle budget); the slab alone reads as a balcony from
+     the chase camera. */
   const r2 = hash01(cx - 5.5, cz + 2.2);
-  if (r2 < 0.4 && h > 8) {
-    const face = faceN ? ((n2.x * faceN.x + n2.z * faceN.z) >= 0 ? 1 : -1) : (r2 < 0.2 ? -1 : 1);
-    const bc = P(0, face * (hd + 0.45));
-    addBox(B, bc.x, bc.z, Math.min(w * 0.7, 4), 0.22, 0.9, ang, h * 0.55, _c.setHex(hex).multiplyScalar(0.9).clone());
+  const zn = { x: -s, z: c };
+  const fz = faceN ? ((zn.x * faceN.x + zn.z * faceN.z) >= 0 ? 1 : -1) : (r2 < 0.2 ? -1 : 1);
+  if (street && h > 8) {
+    const floors = Math.floor(h / 3.1);
+    for (let k = 1; k < floors; k++) {
+      if (hash01(cx + k * 3.7, cz - k * 1.9) > 0.45) continue;
+      const bc = P(0, fz * (hd + 0.45));
+      addBox(B, bc.x, bc.z, Math.min(w * 0.7, 4), 0.22, 0.9, ang, y0 + k * 3.1, _c.setHex(hex).multiplyScalar(0.9).clone());
+      break;
+    }
   }
-  if (r2 > 0.7) {
-    const ac = P(0, -(hd + 0.5));
-    addBox(B, ac.x, ac.z, w * 0.8, 0.16, 1.0, ang, 3.3, new THREE.Color(0x7a3f3a));
+  /* shop awning over the ground-floor shops, on the street face */
+  if (street && y0 === 0 && r2 > 0.7) {
+    const ac = P(0, fz * (hd + 0.5));
+    addBox(B, ac.x, ac.z, w * 0.8, 0.16, 1.0, ang, 3.05, new THREE.Color(0x7a3f3a));
   }
   /* Phase 4 — factory sheds: a raised monitor roof + a brick chimney on
      some textile-belt buildings (main buildings only, not the rooftop
      add-ons). */
   if (zone === 'fact' && collide !== false) {
     const r3 = hash01(cx + 6.3, cz - 1.9);
-    if (r3 < 0.5) addBox(B, cx, cz, w * 0.45, 1.1, d * 0.85, ang, h, new THREE.Color(0x6f6a62));
+    if (r3 < 0.5) addBox(B, cx, cz, w * 0.45, 1.1, d * 0.85, ang, y1, new THREE.Color(0x6f6a62));
     if (r3 > 0.65) {
       const chH = rand(9, 15);
       const chx = cx + (hash01(cx + 4.4, cz) - 0.5) * w * 0.5, chz = cz + (hash01(cx, cz - 6.6) - 0.5) * d * 0.5;
-      addBox(B, chx, chz, 1.3, chH, 1.3, ang, h, new THREE.Color(0x7a4a38));
-      addBox(B, chx, chz, 1.7, 0.4, 1.7, ang, h + chH, new THREE.Color(0x5d3a2c));
+      addBox(B, chx, chz, 1.3, chH, 1.3, ang, y1, new THREE.Color(0x7a4a38));
+      addBox(B, chx, chz, 1.7, 0.4, 1.7, ang, y1 + chH, new THREE.Color(0x5d3a2c));
     }
   }
   if (collide !== false) {
-    const o = { x: cx, z: cz, hw, hd, cos: c, sin: s, h };
-    obbs.push(o); bAdd(o);
+    const ob = { x: cx, z: cz, hw, hd, cos: c, sin: s, h: (o && o.totalH) || y1 };
+    obbs.push(ob); bAdd(ob);
   }
 }
 
 const placed = [];
-function placeBuilding(cx, cz, w, d, h, ang, faceN, zone) {
+let wingN = 0, setbackN = 0; /* Phase 8 counters (dev hook only) */
+/* Phase 8 — discrete floor counts per district (3.1 m/floor), so neighbours
+   read as 2 floors vs 3 vs 5 vs 8 instead of a smooth 6.5–26 m wash. */
+function floorsFor(zone, hr, hr2) {
+  if (zone === 'comm') return hr < 0.2 ? 3 + (hr2 < 0.5 ? 0 : 1) : hr < 0.6 ? 4 + Math.floor(hr2 * 3) : 6 + Math.floor(hr2 * 4);
+  if (zone === 'res') return hr < 0.6 ? 2 : 3;
+  return hr < 0.30 ? 2 : hr < 0.55 ? 3 : hr < 0.75 ? 4 + Math.floor(hr2 * 2) : 7 + Math.floor(hr2 * 2);
+}
+/* Phase 8 — height contrast: if the nearest already-placed neighbour is
+   within one floor of this height, shift by a floor (either way, staying
+   inside the district's band), so no two adjacent buildings match. */
+function contrastHeight(cx, cz, h, zone) {
+  if (zone === 'fact') return h;
+  const hi = zone === 'comm' ? 27.9 : zone === 'res' ? 9.3 : 24.8;
+  let best = null, bestD = Infinity;
+  for (const o of bNear(cx, cz, 32)) {
+    const d = Math.hypot(o.x - cx, o.z - cz);
+    if (d < bestD) { bestD = d; best = o; }
+  }
+  if (best && Math.abs(best.h - h) < 3.0) {
+    const up = hash01(cx + 3.3, cz - 9.1) < 0.5;
+    const h2 = up ? h + 3.1 : h - 3.1, h3 = up ? h - 3.1 : h + 3.1;
+    if (h2 >= 6.2 && h2 <= hi) return h2;
+    if (h3 >= 6.2 && h3 <= hi) return h3;
+  }
+  return h;
+}
+function spotFree(cx, cz, w, d) {
   for (const o of bNear(cx, cz, 26)) {
     if (Math.hypot(o.x - cx, o.z - cz) < (Math.max(o.hw, o.hd) + Math.max(w, d)) * 0.6) return false;
   }
+  return true;
+}
+/* Phase 8 — compose one house from 1–3 boxes instead of a single box:
+   - setback: tall buildings (h >= 12) get a smaller upper tier (78% footprint)
+     on top of the ground tier, so the skyline steps instead of slabbing;
+   - L-wing: a smaller second box attached to the back side, offset along the
+     street, so the footprint reads L-shaped from above and from the street.
+   The wing is decided BEFORE the main box goes into the grid (it overlaps
+   the main box by design, so it must not be rejected by its own building).
+   Real OSM footprints (noWing) keep their true shape, no wing added. */
+function buildHouse(cx, cz, w, d, h, ang, faceN, zone, vi, hex, noWing) {
+  let wing = null;
+  const rW = hash01(cx - 13.7, cz + 6.1);
+  if (!noWing && rW < 0.25 && w >= 9 && d >= 9) {
+    const w2 = w * rand(0.45, 0.65), d2 = d * rand(0.45, 0.65);
+    const c = Math.cos(ang), s = Math.sin(ang);
+    const zn = { x: -s, z: c };
+    const toward = faceN ? ((zn.x * faceN.x + zn.z * faceN.z) >= 0 ? 1 : -1) : 1;
+    const ox = (hash01(cx - 8.8, cz + 5.5) - 0.5) * w * 0.5;
+    const oz = -toward * (d * 0.12 + d2 * 0.25);
+    const wx = cx + ox * c - oz * s, wz = cz + ox * s + oz * c;
+    const nr2 = nearestRoad(wx, wz, 60);
+    if (spotFree(wx, wz, w2, d2) && (!nr2 || nr2.edge >= Math.max(w2, d2) / 2 + 0.5)) {
+      wing = { x: wx, z: wz, w: w2, d: d2, h: Math.max(6.2, h + (hash01(cx + 4.1, cz - 3.3) < 0.5 ? -3.1 : 0)) };
+    }
+  }
+  const rS = hash01(cx + 21.3, cz - 8.8);
+  if (h >= 12 && rS < 0.40) {
+    setbackN++;
+    const h1 = Math.max(6.2, Math.floor(h * 0.55 / 3.1) * 3.1);
+    const h2 = Math.max(3.1, h - h1);
+    addBuilding(cx, cz, w, d, h1, ang, hex, true, vi, faceN, zone, { top: false, totalH: h });
+    addBuilding(cx, cz, w * 0.78, d * 0.78, h2, ang, hex, false, vi, faceN, zone, { y0: h1 });
+  } else {
+    addBuilding(cx, cz, w, d, h, ang, hex, true, vi, faceN, zone, {});
+  }
+  if (wing) { wingN++; addBuilding(wing.x, wing.z, wing.w, wing.d, wing.h, ang, hex, true, vi, faceN, zone, { street: false }); }
+}
+function placeBuilding(cx, cz, w, d, h, ang, faceN, zone) {
+  if (!spotFree(cx, cz, w, d)) return false;
   /* one centre road check (half the footprint + margin) instead of 4 corner
      checks — the old 4-call version cost ~4.4 s on the 458 km network. */
   const nr = nearestRoad(cx, cz, 60);
   if (nr && nr.edge < Math.max(w, d) / 2 + 0.5) return false;
+  /* Phase 8 — height contrast runs HERE, not in the street loop: it scans
+     nearby buildings, so running it for every street attempt (~36k) tripled
+     load time; placements are only ~11k. */
+  h = contrastHeight(cx, cz, h, zone);
   /* Phase 4 — district variety: facade variant + palette follow the zone
      (commercial = shop-heavy awnings/shutters, factory = plain, residential
-     = plain whitewash). */
+     = plain whitewash). Phase 8: 6 variants now, spread across the zones. */
   const zr = hash01(cx + 1.1, cz + 2.2);
   let vi;
-  if (zone === 'comm') vi = zr < 0.6 ? 1 : 3;
+  if (zone === 'comm') vi = zr < 0.4 ? 1 : zr < 0.7 ? 3 : 5;
   else if (zone === 'fact') vi = zr < 0.5 ? 0 : 2;
-  else if (zone === 'res') vi = 0;
+  else if (zone === 'res') vi = zr < 0.5 ? 0 : 4;
   else vi = Math.floor(hash01(cx, cz) * FACADE_VARIANTS.length) % FACADE_VARIANTS.length;
   const cols = ZONE_COLS[zone] || WALLS_OK;
-  addBuilding(cx, cz, w, d, h, ang, pick(cols), true, vi, faceN, zone);
-  if (Math.random() < 0.35) {
-    const sw2 = w * rand(0.3, 0.55), sd2 = d * rand(0.3, 0.55);
-    addBuilding(cx + rand(-w * 0.2, w * 0.2), cz + rand(-d * 0.2, d * 0.2), sw2, sd2, h + rand(1.6, 3.4), ang, pick(cols), false, vi, faceN, zone);
-  }
+  buildHouse(cx, cz, w, d, h, ang, faceN, zone, vi, pick(cols), false);
   placed.push(1);
   return true;
 }
@@ -689,7 +886,10 @@ const LANDMARK_CLEAR = [
   { x: 353.1, z: 1260.2, hw: 12, hd: 12, ang: 0 },     // برج الساعة
   { x: 209.9, z: 210.0, hw: 55, hd: 45, ang: 0 },      // ميدان طلعت حرب
   { x: -524.9, z: 851.2, hw: 30, hd: 90, ang: 0 },     // ميدان الشون + flyover
-  { x: -1488.7, z: 2398.7, hw: 22, hd: 10, ang: 0 }    // محطة منشية البكري
+  { x: -1488.7, z: 2398.7, hw: 22, hd: 10, ang: 0 },   // محطة منشية البكري
+  { x: 315.5, z: -536.1, hw: 14, hd: 12, ang: 0 },     // ألبان مشعل + ديدوسيا (one building, Task 4)
+  { x: 489, z: -345, hw: 15, hd: 12, ang: 0 },         // مطعم الاسناوي (Task 4)
+  { x: -17.5, z: 1572.5, hw: 16, hd: 13, ang: 0 }      // سوبر ماركت فتح الله (Task 4)
 ];
 function inClearRect(x, z) {
   for (const r of LANDMARK_CLEAR) {
@@ -714,11 +914,49 @@ function zoneAt(x, z) {
   return 'gen';
 }
 const ZONE_COLS = {
-  comm: [0xd7c6a8, 0xc9a06a, 0xbda98c, 0xe0d2b8, 0x9fb4b8, 0x8fa8a0, 0xc8b090, 0xa8b8c8],
+  comm: [0xd7c6a8, 0xc9a06a, 0xbda98c, 0xe0d2b8, 0x9fb4b8, 0x8fa8a0, 0xc8b090, 0xa8b8c8, 0xb0705a, 0xc8a86a, 0x7a9a8a, 0x6a8a9a, 0xd8c86a],
   fact: [0x9a8f80, 0x8a7a6a, 0x7a7a72, 0x8a5a44, 0xa89a88, 0x6f6a62],
-  res: [0xe8e4da, 0xdcd4c2, 0xe0d2b8, 0xd2c4ae, 0xcdb9a0, 0xefe8da],
+  res: [0xe8e4da, 0xdcd4c2, 0xe0d2b8, 0xd2c4ae, 0xcdb9a0, 0xefe8da, 0xd8c86a, 0x8a9a6a, 0xc09070],
   gen: WALLS_OK
 };
+
+/* Phase 8 — real OSM footprints (footprints.js, built from
+   tools/overpass-buildings-core.json): placed BEFORE the procedural loop
+   below, so the procedural overlap check keeps procedural boxes off them.
+   Only 11 footprints — OSM building coverage in El Mahalla is very sparse —
+   but they sit on their true rectangles at their true angles. No L-wing
+   (that would distort the real shape); heights by district, capped by
+   footprint size so a 4 m shed doesn't become a tower. */
+let fpPlaced = 0;
+if (typeof FOOTPRINTS !== 'undefined') {
+  for (const f of FOOTPRINTS) {
+    if (inClearRect(f.x, f.z)) continue;
+    /* Real footprints are trusted over the road widths: this cluster fronts
+       two narrow lanes (شارع على الدين / شارع القليني) whose OSM centrelines
+       run ~2 m from the building centres, so the procedural margin
+       (half-footprint + 0.5 m) rejects all 11. Skip only a footprint whose
+       centre is deep inside a road (edge < -3.5 m); the rest sit on their
+       true rectangles, even if they pinch the lane a little — the tuk-tuk
+       still fits past on the other side. */
+    const nr = nearestRoad(f.x, f.z, 60);
+    if (nr && nr.edge < -3.5) continue;
+    const zone = zoneAt(f.x, f.z);
+    const hr = hash01(f.x + 11.7, f.z - 4.4);
+    let h = zone === 'fact' ? rand(5, 8.5) : 3.1 * floorsFor(zone, hr, hash01(f.x - 6.6, f.z + 9.9));
+    h = Math.min(h, Math.max(6.2, Math.min(f.w, f.d) * 1.8));
+    const zr = hash01(f.x + 1.1, f.z + 2.2);
+    let vi;
+    if (zone === 'comm') vi = zr < 0.4 ? 1 : zr < 0.7 ? 3 : 5;
+    else if (zone === 'fact') vi = zr < 0.5 ? 0 : 2;
+    else if (zone === 'res') vi = zr < 0.5 ? 0 : 4;
+    else vi = Math.floor(hash01(f.x, f.z) * FACADE_VARIANTS.length) % FACADE_VARIANTS.length;
+    const faceN = nr ? { x: nr.cx - f.x, z: nr.cz - f.z } : null;
+    if (faceN) { const fl = Math.hypot(faceN.x, faceN.z) || 1; faceN.x /= fl; faceN.z /= fl; }
+    buildHouse(f.x, f.z, f.w, f.d, h, f.ang, faceN, zone, vi, pick(ZONE_COLS[zone] || WALLS_OK), true);
+    placed.push(1);
+    fpPlaced++;
+  }
+}
 
 for (const L of LINES) {
   if (L.cls === 'footway') continue;
@@ -727,7 +965,15 @@ for (const L of LINES) {
     const a = L.pts[i], b = L.pts[i + 1];
     const segLen = Math.hypot(b.x - a.x, b.z - a.z);
     if (segLen < 6) continue;
-    const ang = Math.atan2(b.x - a.x, b.z - a.z);
+    /* Phase 8 — rotation fix: ang must be atan2(dz, dx), NOT atan2(dx, dz).
+       The old order is the transpose: it only lines the box up with the
+       road when the street is axis-aligned, and skews it by up to 90° on
+       diagonal streets (only 12.5% of street length was within 15° of
+       square). With atan2(dz, dx), local x runs along the road and local z
+       (the depth axis, d) points at the road normal, at every angle — so
+       buildings sit square to their street, balconies/awnings land on the
+       real street face, and the d/2 road offset is exact. */
+    const ang = Math.atan2(b.z - a.z, b.x - a.x);
     const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
     const step = 20;   // was 13: 458 km of streets → ~34k attempts instead of ~66k
     const n = Math.max(1, Math.floor(segLen / step));
@@ -741,14 +987,14 @@ for (const L of LINES) {
         const cx = px + nx * side * off, cz = pz + nz * side * off;
         if (inClearRect(cx, cz)) continue;
         /* Phase 4 — height classes by district: commercial towers, low
-           factory sheds, low 2-storey houses in the residential south. */
+           factory sheds, low 2-storey houses in the residential south.
+           Phase 8 — heights are whole floors (3.1 m); the neighbour
+           contrast shift runs inside placeBuilding (only for placements). */
         const zone = zoneAt(cx, cz);
         const hr = hash01(cx + 11.7, cz - 4.4);
         let h;
-        if (zone === 'comm') h = hr < 0.2 ? rand(9, 13) : hr < 0.6 ? rand(13, 19) : rand(19, 26);
-        else if (zone === 'fact') h = rand(5, 8.5);
-        else if (zone === 'res') h = rand(6.5, 9.5);
-        else h = hr < 0.30 ? rand(6.5, 8.5) : hr < 0.75 ? rand(9, 14) : rand(15, 24);
+        if (zone === 'fact') h = rand(5, 8.5);
+        else h = 3.1 * floorsFor(zone, hr, hash01(cx - 6.6, cz + 9.9));
         placeBuilding(cx, cz, w, d, h, ang, { x: -nx * side, z: -nz * side }, zone);
       }
     }
@@ -839,7 +1085,10 @@ for (const L of LINES) {
     const a = L.pts[i], b = L.pts[i + 1];
     const segLen = Math.hypot(b.x - a.x, b.z - a.z);
     if (segLen < 4) { run += segLen; continue; }
-    const ang = Math.atan2(b.x - a.x, b.z - a.z);
+    /* Phase 8 — same rotation fix as buildings (atan2(dz, dx)), plus 90°:
+       a bump's long side must lie ACROSS the road, i.e. local x = road
+       normal, so the box is turned a quarter-turn from a building. */
+    const ang = Math.atan2(b.z - a.z, b.x - a.x) + Math.PI / 2;
     for (let k = Math.max(1, Math.ceil(run / 110)); k * 110 <= run + segLen && bumpN < 120; k++) {
       const t = (k * 110 - run) / segLen;
       addBox(B_bump, lerp(a.x, b.x, t), lerp(a.z, b.z, t), L.w, 0.14, 0.7, ang, 0.21, DUMMY_COL);
@@ -864,7 +1113,9 @@ for (const L of LINES) {
     const a = L.pts[i], b = L.pts[i + 1];
     const segLen = Math.hypot(b.x - a.x, b.z - a.z);
     if (segLen < 4) { run += segLen; continue; }
-    const ang = Math.atan2(b.x - a.x, b.z - a.z);
+    /* Phase 8 — rotation fix (atan2(dz, dx), same as buildings): the kiosk
+       front runs along the street instead of skewing on diagonal roads. */
+    const ang = Math.atan2(b.z - a.z, b.x - a.x);
     const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
     for (let k = Math.max(1, Math.ceil(run / 380)); k * 380 <= run + segLen && kioskN < 16; k++) {
       const t = (k * 380 - run) / segLen;
@@ -907,7 +1158,10 @@ function addCableStreet(name) {
       const a = L.pts[i], b = L.pts[i + 1];
       const segLen = Math.hypot(b.x - a.x, b.z - a.z);
       if (segLen < 4) continue;
-      const ang = Math.atan2(b.x - a.x, b.z - a.z);
+      /* Phase 8 — rotation fix (atan2(dz, dx), same as buildings): the
+         crossarm's long side is local z = road normal, so it sits square
+         across the street instead of skewing on diagonal roads. */
+      const ang = Math.atan2(b.z - a.z, b.x - a.x);
       const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
       const n = Math.max(1, Math.floor(segLen / 35));
       for (let k = 0; k < n; k++) {
@@ -948,12 +1202,14 @@ if (cablePts.length) {
 
 /* ------------------------------------------------------------------ tuk-tuk */
 const matYellow = new THREE.MeshStandardMaterial({ color: 0xf2c245, roughness: 0.45, metalness: 0.25 });
-const matBlue = new THREE.MeshStandardMaterial({ color: 0x2f6fb0, roughness: 0.5, metalness: 0.2 });
 const matDark = new THREE.MeshStandardMaterial({ color: 0x1e2129, roughness: 0.55, metalness: 0.3 });
+/* P8 remodel — glossy black canopy: low roughness + DoubleSide so the
+   inside of the dome shell reads as a dark roof lining, not a see-through. */
+const matCanopy = new THREE.MeshStandardMaterial({ color: 0x14161c, roughness: 0.22, metalness: 0.5, side: THREE.DoubleSide });
 const matGlass = new THREE.MeshStandardMaterial({ color: 0x1b2a38, roughness: 0.15, metalness: 0.6 });
 /* Phase 4 — rear window glass: semi-transparent so the red bench back
    behind it reads from the chase camera. */
-const matGlassRear = new THREE.MeshStandardMaterial({ color: 0x2a3a48, roughness: 0.12, metalness: 0.5, transparent: true, opacity: 0.5 });
+const matGlassRear = new THREE.MeshStandardMaterial({ color: 0x2a3a48, roughness: 0.12, metalness: 0.5, transparent: true, opacity: 0.32 });
 const matTyre = new THREE.MeshStandardMaterial({ color: 0x14151a, roughness: 0.95 });
 const matHead = new THREE.MeshBasicMaterial({ color: 0xfff0c0 });
 /* Phase 2 — brake lights + indicators: dedicated emissive materials so the
@@ -1007,20 +1263,59 @@ const texDecal = makeTex(256, 64, (g, w, h) => {
 });
 const matDecal = new THREE.MeshBasicMaterial({ map: texDecal, transparent: true });
 
+/* P8 remodel — rear tailgate decal: "TOKTUK — المحلة" with black lightning
+   swooshes, drawn on a transparent canvas (no wordmark other than TOKTUK). */
+const texRearDecal = makeTex(512, 128, (g, w, h) => {
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = '#1e2129';
+  const bolt = (x0, flip) => {
+    g.beginPath();
+    const s = flip ? -1 : 1;
+    g.moveTo(x0, 78); g.lineTo(x0 + 52 * s, 34); g.lineTo(x0 + 84 * s, 34);
+    g.lineTo(x0 + 44 * s, 78); g.lineTo(x0 + 76 * s, 78); g.lineTo(x0 + 30 * s, 116);
+    g.lineTo(x0 + 14 * s, 116); g.closePath(); g.fill();
+  };
+  bolt(18, false); bolt(494, true);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold 44px Arial';
+  g.fillText('TOKTUK', w / 2, 44);
+  g.font = 'bold 30px Arial';
+  g.fillText('المحلة', w / 2, 96);
+});
+const matRearDecal = new THREE.MeshBasicMaterial({ map: texRearDecal, transparent: true });
+
+/* P8 remodel — yellow lightning swooshes for the black lower side panels:
+   two long slashes + a thin speed line, transparent background. */
+const texBolt = makeTex(512, 96, (g, w, h) => {
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = '#f2c245';
+  g.beginPath();
+  g.moveTo(30, 78); g.lineTo(230, 18); g.lineTo(300, 18); g.lineTo(150, 78); g.closePath(); g.fill();
+  g.beginPath();
+  g.moveTo(210, 88); g.lineTo(380, 30); g.lineTo(440, 30); g.lineTo(300, 88); g.closePath(); g.fill();
+  g.fillStyle = '#f2c245'; g.fillRect(360, 12, 140, 7);
+});
+const matBolt = new THREE.MeshBasicMaterial({ map: texBolt, transparent: true });
+
 /* Phase 4 — rear number plate: white Egyptian plate, blue border + text
-   (numbers right, letters left, as on a real plate). */
+   (numbers right, letters left, as on a real plate). P8 — blue EG strip on
+   the left edge, like a real Egyptian plate. */
 const texPlate = makeTex(256, 80, (g, w, h) => {
   g.fillStyle = '#f4f4f0'; g.fillRect(0, 0, w, h);
   g.strokeStyle = '#1f4fa0'; g.lineWidth = 6; g.strokeRect(3, 3, w - 6, h - 6);
-  g.fillStyle = '#1f4fa0'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#1f4fa0'; g.fillRect(6, 6, 34, h - 12);
+  g.fillStyle = '#ffffff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold 24px Arial';
+  g.save(); g.translate(23, h / 2); g.rotate(-Math.PI / 2); g.fillText('EG', 0, 0); g.restore();
+  g.fillStyle = '#1f4fa0';
   g.font = 'bold 40px Arial';
-  g.fillText('٣٤٥٦ س م أ', w / 2, h / 2);
+  g.fillText('٣٤٥٦ س م أ', w / 2 + 18, h / 2);
 });
 const matPlate = new THREE.MeshBasicMaterial({ map: texPlate });
 
 const tuktuk = new THREE.Group();
-/* --- body shell: blue skirt, yellow waist band, rear cabin (same footprint) --- */
-tuktuk.add(boxMesh(1.5, 0.5, 2.9, matBlue, 0, 0.55, 0));
+/* --- body shell: black lower skirt, yellow waist band, rear cabin (same footprint) --- */
+tuktuk.add(boxMesh(1.5, 0.5, 2.9, matDark, 0, 0.55, 0));
 tuktuk.add(boxMesh(1.56, 0.34, 2.96, matYellow, 0, 0.86, 0));
 tuktuk.add(boxMesh(1.44, 0.9, 1.62, matYellow, 0, 1.45, -0.52));
 /* cabin side windows + black side stripes */
@@ -1033,19 +1328,23 @@ const decL = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.28), matDecal);
 decL.position.set(-0.795, 0.84, -0.3); decL.rotation.y = -Math.PI / 2; tuktuk.add(decL);
 const decR = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.28), matDecal);
 decR.position.set(0.795, 0.84, -0.3); decR.rotation.y = Math.PI / 2; tuktuk.add(decR);
-/* --- curved canopy: three angled segments faking the Bajaj roof curve --- */
-const canRear = boxMesh(1.6, 0.1, 0.75, matYellow, 0, 1.97, -1.02);
-canRear.rotation.x = -0.12; tuktuk.add(canRear);
-tuktuk.add(boxMesh(1.6, 0.1, 0.8, matYellow, 0, 2.02, -0.35));
-const canFront = boxMesh(1.6, 0.1, 0.7, matYellow, 0, 1.96, 0.18);
-canFront.rotation.x = 0.28; tuktuk.add(canFront);
-const canLip = boxMesh(1.62, 0.06, 0.1, matYellow, 0, 1.88, 0.5);
-canLip.rotation.x = 0.28; tuktuk.add(canLip);
-tuktuk.add(boxMesh(0.08, 0.08, 1.9, matDark, -0.66, 1.94, -0.5));
-tuktuk.add(boxMesh(0.08, 0.08, 1.9, matDark, 0.66, 1.94, -0.5));
+/* P8 — yellow lightning swooshes on the black lower side panels (both sides) */
+const boltL = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.4), matBolt);
+boltL.position.set(-0.76, 0.54, -0.1); boltL.rotation.y = -Math.PI / 2; tuktuk.add(boltL);
+const boltR = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.4), matBolt);
+boltR.position.set(0.76, 0.54, -0.1); boltR.rotation.y = Math.PI / 2; tuktuk.add(boltR);
+/* --- curved canopy (P8 remodel): a real rounded dome, glossy black, with a
+   thin yellow under-rim peeking out as the trim edge, plus a black visor
+   strip bridging the gap over the windshield. Replaces the old flat yellow
+   box segments — the roof is now unmistakably a curved black canopy. --- */
+const canDome = new THREE.Mesh(new THREE.SphereGeometry(0.85, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), matCanopy);
+canDome.scale.set(1, 0.55, 1.35); canDome.position.set(0, 1.9, -0.35); tuktuk.add(canDome);
+const canRim = new THREE.Mesh(new THREE.SphereGeometry(0.87, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), matYellow);
+canRim.scale.set(1, 0.5, 1.33); canRim.position.set(0, 1.86, -0.35); tuktuk.add(canRim);
+tuktuk.add(boxMesh(1.5, 0.05, 0.35, matCanopy, 0, 1.9, 0.55));
 /* --- driver cockpit: dashboard cowl + seat base --- */
 tuktuk.add(boxMesh(1.34, 0.42, 0.8, matYellow, 0, 1.12, 1.02));
-tuktuk.add(boxMesh(1.2, 0.06, 0.7, matBlue, 0, 1.02, -0.7));
+tuktuk.add(boxMesh(1.2, 0.06, 0.7, matDark, 0, 1.02, -0.7));
 /* --- windshield: tinted panel tilted back, framed by dark A-pillars + rails --- */
 const shield = boxMesh(1.24, 0.6, 0.05, matGlass, 0, 1.55, 0.38);
 shield.rotation.x = -0.1; tuktuk.add(shield);
@@ -1065,9 +1364,9 @@ tuktuk.add(boxMesh(0.12, 0.08, 0.12, matDark, 0, 1.32, 0.62));
 /* --- front fork (twin chrome legs, raked) + two-piece front fender --- */
 tuktuk.add(cylMesh(0.045, 0.76, matChrome, -0.09, 0.68, 1.08, -0.28));
 tuktuk.add(cylMesh(0.045, 0.76, matChrome, 0.09, 0.68, 1.08, -0.28));
-const fenF = boxMesh(0.5, 0.06, 0.5, matBlue, 0, 0.7, 1.38);
+const fenF = boxMesh(0.5, 0.06, 0.5, matDark, 0, 0.7, 1.38);
 fenF.rotation.x = -0.4; tuktuk.add(fenF);
-const fenR = boxMesh(0.5, 0.06, 0.45, matBlue, 0, 0.7, 1.0);
+const fenR = boxMesh(0.5, 0.06, 0.45, matDark, 0, 0.7, 1.0);
 fenR.rotation.x = 0.35; tuktuk.add(fenR);
 /* --- sloped front apron: nose + grille + single round headlamp + indicators --- */
 tuktuk.add(boxMesh(1.5, 0.16, 0.3, matDark, 0, 0.5, 1.5));
@@ -1100,13 +1399,20 @@ tuktuk.add(boxMesh(0.14, 0.72, 0.08, matDark, -0.53, 1.42, -1.37));
 tuktuk.add(boxMesh(0.14, 0.72, 0.08, matDark, 0.53, 1.42, -1.37));
 tuktuk.add(boxMesh(1.2, 0.1, 0.08, matDark, 0, 1.73, -1.37));
 tuktuk.add(boxMesh(1.2, 0.1, 0.08, matDark, 0, 1.11, -1.37));
-tuktuk.add(boxMesh(0.92, 0.5, 0.04, matSeatBack, 0, 1.42, -1.345));
+tuktuk.add(boxMesh(0.92, 0.5, 0.04, matSeat, 0, 1.42, -1.345));
 const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.52, 0.04), matGlassRear);
 rearGlass.position.set(0, 1.42, -1.38); tuktuk.add(rearGlass);
 tuktuk.add(boxMesh(1.16, 0.08, 0.1, matDark, 0, 1.82, -1.32));
 tuktuk.add(boxMesh(1.1, 0.05, 0.05, matChrome, 0, 1.04, -1.37));
-const tl1 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.06), matBrake); tl1.position.set(-0.52, 0.9, -1.47); tuktuk.add(tl1);
-const tl2 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.06), matBrake); tl2.position.set(0.52, 0.9, -1.47); tuktuk.add(tl2);
+/* P8 — round tail lights (chrome ring + red lens, wired to matBrake so they
+   still glow when braking) instead of the old flat boxes. */
+function roundTail(x) {
+  const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.05, 14), matChrome);
+  ring.rotation.x = Math.PI / 2; ring.position.set(x, 0.9, -1.47); tuktuk.add(ring);
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.06, 14), matBrake);
+  lens.rotation.x = Math.PI / 2; lens.position.set(x, 0.9, -1.475); tuktuk.add(lens);
+}
+roundTail(-0.52); roundTail(0.52);
 /* rear indicators (Phase 2): small amber lenses beside the tail lights, wired
    to the same left/right materials as the front indicators */
 const indRearL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.06), matIndL); indRearL.position.set(-0.72, 0.9, -1.47); tuktuk.add(indRearL);
@@ -1115,6 +1421,14 @@ tuktuk.add(boxMesh(1.4, 0.14, 0.16, matDark, 0, 0.42, -1.48));
 /* Phase 4 — black lower rear panel so the black/yellow split reads from
    behind, + textured number plate + mudflaps behind the rear wheels. */
 tuktuk.add(boxMesh(1.5, 0.5, 0.06, matDark, 0, 0.6, -1.48));
+/* P8 — "TOKTUK — المحلة" tailgate decal between the tail lights, + angular
+   yellow trim slashes on the black lower rear panel. */
+const rearDecal = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.18), matRearDecal);
+rearDecal.position.set(0, 0.88, -1.495); rearDecal.rotation.y = Math.PI; tuktuk.add(rearDecal);
+const trimL = boxMesh(0.45, 0.05, 0.02, matYellow, -0.5, 0.6, -1.52);
+trimL.rotation.z = 0.6; tuktuk.add(trimL);
+const trimR = boxMesh(0.45, 0.05, 0.02, matYellow, 0.5, 0.6, -1.52);
+trimR.rotation.z = -0.6; tuktuk.add(trimR);
 const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.15), matPlate);
 plate.position.set(0, 0.66, -1.53); plate.rotation.y = Math.PI; tuktuk.add(plate);
 tuktuk.add(boxMesh(0.34, 0.26, 0.03, matDark, -0.7, 0.3, -1.32));
@@ -1132,9 +1446,9 @@ pipe.rotation.x = Math.PI / 2; pipe.position.set(0.5, 0.45, -1.42); tuktuk.add(p
 tuktuk.add(cylMesh(0.09, 0.4, matDark, 0.5, 0.42, -1.3, Math.PI / 2));
 tuktuk.add(cylMesh(0.055, 0.12, matChrome, 0.5, 0.42, -1.58, Math.PI / 2));
 /* --- wheels (same centres / radii as before) --- */
-const wF = makeWheel(0.33, 0.22); wF.position.set(0, 0.33, 1.18); tuktuk.add(wF);
-const wL = makeWheel(0.34, 0.24); wL.position.set(-0.7, 0.34, -0.95); tuktuk.add(wL);
-const wR = makeWheel(0.34, 0.24); wR.position.set(0.7, 0.34, -0.95); tuktuk.add(wR);
+const wF = makeWheel(0.33, 0.22); wF.position.set(0, 0.33, 1.18); wF.userData.vehWheel = 'F'; tuktuk.add(wF);
+const wL = makeWheel(0.34, 0.24); wL.position.set(-0.7, 0.34, -0.95); wL.userData.vehWheel = 'L'; tuktuk.add(wL);
+const wR = makeWheel(0.34, 0.24); wR.position.set(0.7, 0.34, -0.95); wR.userData.vehWheel = 'R'; tuktuk.add(wR);
 /* --- driver: galabeya shirt, arms to the handlebar, face + flat cap --- */
 const driver = new THREE.Group();
 driver.add(boxMesh(0.42, 0.52, 0.3, matShirt, 0, 0, 0));
@@ -1154,12 +1468,15 @@ cap.position.set(0, 0.51, 0); driver.add(cap);
 driver.add(boxMesh(0.2, 0.02, 0.1, matDark, 0, 0.5, 0.15));
 driver.position.set(-0.34, 1.36, 0.28);
 tuktuk.add(driver);
-const passenger = new THREE.Group();
+/* N6 — `passenger` is a `let`: each vehicle carries its own passenger child
+   (the tuk-tuk clone and the taxi), and applyVehicle() re-points it. */
+let passenger = new THREE.Group();
 passenger.add(boxMesh(0.44, 0.54, 0.3, new THREE.MeshStandardMaterial({ color: 0x3d5a7a, roughness: 0.9 }), 0, 0, 0));
 const pHead = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), new THREE.MeshStandardMaterial({ color: 0xa8835c, roughness: 0.9 }));
 pHead.position.set(0, 0.4, 0); passenger.add(pHead);
 passenger.position.set(0.34, 1.3, -0.7);
 passenger.visible = false;
+passenger.userData.vehPassenger = true; /* N6: found again in a cloned vehicle */
 tuktuk.add(passenger);
 /* Phase 2 — passenger enter/exit: instead of popping in/out, the passenger
    walks in from the sidewalk beside the tuk-tuk and steps up into the seat
@@ -1167,9 +1484,11 @@ tuktuk.add(passenger);
    the cabin side window while walking (y stays low until inside, x < 0.6),
    then steps up onto the seat. Local coords: the walk is relative to the
    tuk-tuk, so it stays coherent even if the player drives off mid-boarding. */
-const PASS_SEAT = { x: 0.34, y: 1.3, z: -0.7 };
-const PASS_GROUND = { x: 2.1, y: 0.42, z: -0.7 };
-const PASS_MID = { x: 0.6, y: 0.42, z: -0.7 };
+/* N6 — seat/ground/mid are `let`: the taxi's rear bench sits lower and
+   further back than the tuk-tuk's, so applyVehicle() re-points them. */
+let PASS_SEAT = { x: 0.34, y: 1.3, z: -0.7 };
+let PASS_GROUND = { x: 2.1, y: 0.42, z: -0.7 };
+let PASS_MID = { x: 0.6, y: 0.42, z: -0.7 };
 let passAnim = null; /* { t, dur, fx, fy, fz, tx, ty, tz, hideAtEnd, bobSeg } */
 const smooth01 = (k) => { k = clamp(k, 0, 1); return k * k * (3 - 2 * k); };
 function startBoarding() {
@@ -1217,14 +1536,284 @@ const shadowTex = makeTex(64, 64, (g, w, h) => {
 const blob = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 4.2), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }));
 blob.rotation.x = -Math.PI / 2;
 blob.position.y = 0.24;
+blob.userData.vehBlob = true; /* N6: found again in a cloned vehicle */
 tuktuk.add(blob);
 
 const headLight = new THREE.SpotLight(0xffe6b0, 22, 42, 0.55, 0.5, 1.4);
 headLight.position.set(0, 1.1, 1.5);
 headLight.target.position.set(0, 0, 12);
+headLight.target.userData.vehHeadTarget = true; /* N6: removed from the tuk2 clone (its copy would be detached) */
 tuktuk.add(headLight);
 tuktuk.add(headLight.target);
 scene.add(tuktuk);
+
+/* ------------------------------------------------------------------ N6: garage vehicles */
+/* The active vehicle is `vehicle` (not the `tuktuk` const): updatePlayer
+   drives whichever group is active, and the parts it needs (wheels,
+   passenger, blob shadow) are found by the userData tags above, so the
+   tuk-tuk clone and the taxi both work with the same code. */
+let vehicle = tuktuk;
+let vehWheels = [wF, wL, wR];
+let vehBlob = blob;
+function vehParts(g) {
+  const p = { wheels: {}, passenger: null, blob: null };
+  g.traverse((o) => {
+    if (o.userData.vehWheel) p.wheels[o.userData.vehWheel] = o;
+    if (o.userData.vehPassenger) p.passenger = o;
+    if (o.userData.vehBlob) p.blob = o;
+  });
+  return p;
+}
+function addHeadlight(g, x, y, z) {
+  const h = new THREE.SpotLight(0xffe6b0, 22, 42, 0.55, 0.5, 1.4);
+  h.position.set(x, y, z);
+  h.target.position.set(0, 0, 12);
+  g.add(h); g.add(h.target);
+  return h;
+}
+
+/* --- second tuk-tuk: a clone of the remodelled one, re-bodied in green.
+   Same shape/pivot/references (constraint: model shape untouched); only
+   its body material is swapped. The cloned spotlight + target are replaced
+   (three r160 clones the target detached — it would point at the origin). */
+const matGreenBody = new THREE.MeshStandardMaterial({ color: 0x2e8b57, roughness: 0.45, metalness: 0.25 });
+const tuk2 = tuktuk.clone(true);
+{
+  const drop = [];
+  tuk2.traverse((o) => {
+    if (o.isMesh && o.material === matYellow) o.material = matGreenBody;
+    if (o.isSpotLight || o.userData.vehHeadTarget) drop.push(o);
+  });
+  for (const o of drop) if (o.parent) o.parent.remove(o);
+  addHeadlight(tuk2, 0, 1.1, 1.5);
+}
+tuk2.visible = false;
+scene.add(tuk2);
+
+/* --- taxi: a real second model, not a recolour — a small black/yellow
+   sedan (4 wheels, longer silhouette, roof TAXI sign). Own materials
+   (matTaxiYellow stays yellow even when the tuk-tuk is repainted) and own
+   brake/indicator lenses wired to the shared matBrake/matIndL/matIndR so
+   updateLights() keeps working. */
+const matTaxiBlack = new THREE.MeshStandardMaterial({ color: 0x14161c, roughness: 0.4, metalness: 0.45 });
+const matTaxiYellow = new THREE.MeshStandardMaterial({ color: 0xf2c245, roughness: 0.45, metalness: 0.25 });
+const texTaxiSign = makeTex(256, 96, (g, w, h) => {
+  g.fillStyle = '#f2c245'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#14161c'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold 56px Arial'; g.fillText('TAXI', w / 2, h / 2);
+});
+const matTaxiSign = new THREE.MeshBasicMaterial({ map: texTaxiSign });
+function buildTaxi() {
+  const t = new THREE.Group();
+  /* body: black lower shell + yellow waist band + cabin */
+  t.add(boxMesh(1.8, 0.5, 4.4, matTaxiBlack, 0, 0.55, 0));
+  t.add(boxMesh(1.84, 0.18, 4.44, matTaxiYellow, 0, 0.86, 0));
+  t.add(boxMesh(1.6, 0.55, 2.2, matTaxiBlack, 0, 1.22, -0.3));
+  /* glass: side windows, windshield (tilted), rear glass */
+  t.add(boxMesh(0.02, 0.4, 1.6, matGlass, -0.81, 1.25, -0.3));
+  t.add(boxMesh(0.02, 0.4, 1.6, matGlass, 0.81, 1.25, -0.3));
+  const shieldT = boxMesh(1.5, 0.5, 0.05, matGlass, 0, 1.3, 0.82);
+  shieldT.rotation.x = -0.22; t.add(shieldT);
+  t.add(boxMesh(1.5, 0.42, 0.05, matGlassRear, 0, 1.25, -1.42));
+  /* yellow roof + TAXI sign */
+  t.add(boxMesh(1.62, 0.06, 2.0, matTaxiYellow, 0, 1.53, -0.3));
+  t.add(boxMesh(0.72, 0.18, 0.32, matTaxiSign, 0, 1.65, -0.3));
+  /* hood + trunk (slightly sloped) + bumpers */
+  const hood = boxMesh(1.7, 0.28, 1.0, matTaxiBlack, 0, 0.98, 1.65); hood.rotation.x = -0.08; t.add(hood);
+  const trunk = boxMesh(1.7, 0.28, 0.85, matTaxiBlack, 0, 0.98, -1.7); trunk.rotation.x = 0.08; t.add(trunk);
+  t.add(boxMesh(1.84, 0.18, 0.24, matDark, 0, 0.42, 2.22));
+  t.add(boxMesh(1.84, 0.18, 0.24, matDark, 0, 0.42, -2.22));
+  /* grille + headlights + front indicators */
+  t.add(boxMesh(0.9, 0.2, 0.06, matDark, 0, 0.85, 2.18));
+  t.add(cylMesh(0.14, 0.07, matChrome, -0.55, 0.95, 2.18, Math.PI / 2));
+  t.add(cylMesh(0.14, 0.07, matChrome, 0.55, 0.95, 2.18, Math.PI / 2));
+  const hlL = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), matHead);
+  hlL.position.set(-0.55, 0.95, 2.22); t.add(hlL);
+  const hlR = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), matHead);
+  hlR.position.set(0.55, 0.95, 2.22); t.add(hlR);
+  const indFL = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), matIndL);
+  indFL.position.set(-0.78, 0.95, 2.18); t.add(indFL);
+  const indFR = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), matIndR);
+  indFR.position.set(0.78, 0.95, 2.18); t.add(indFR);
+  /* tail lights (shared matBrake → glow on braking) + rear indicators + plate */
+  t.add(boxMesh(0.3, 0.14, 0.06, matBrake, -0.6, 0.95, -2.2));
+  t.add(boxMesh(0.3, 0.14, 0.06, matBrake, 0.6, 0.95, -2.2));
+  t.add(boxMesh(0.12, 0.1, 0.06, matIndL, -0.82, 0.95, -2.2));
+  t.add(boxMesh(0.12, 0.1, 0.06, matIndR, 0.82, 0.95, -2.2));
+  const plateT = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.15), matPlate);
+  plateT.position.set(0, 0.62, -2.23); plateT.rotation.y = Math.PI; t.add(plateT);
+  /* mirrors */
+  t.add(boxMesh(0.06, 0.14, 0.2, matChrome, -0.95, 1.2, 0.8));
+  t.add(boxMesh(0.06, 0.14, 0.2, matChrome, 0.95, 1.2, 0.8));
+  /* seats: two front seats + rear bench */
+  t.add(boxMesh(0.5, 0.45, 0.5, matSeat, -0.42, 0.78, 0.55));
+  t.add(boxMesh(0.5, 0.45, 0.5, matSeat, 0.42, 0.78, 0.55));
+  t.add(boxMesh(1.4, 0.4, 0.6, matSeat, 0, 0.7, -0.95));
+  t.add(boxMesh(1.4, 0.45, 0.12, matSeatBack, 0, 0.95, -1.28));
+  /* driver (same galabeya figure as the tuk-tuk) */
+  const drv = new THREE.Group();
+  drv.add(boxMesh(0.42, 0.52, 0.3, matShirt, 0, 0, 0));
+  const dHeadT = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), matSkin);
+  dHeadT.position.set(0, 0.38, 0); drv.add(dHeadT);
+  const capT = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.05, 10), matDark);
+  capT.position.set(0, 0.51, 0); drv.add(capT);
+  drv.position.set(-0.42, 1.15, 0.55);
+  t.add(drv);
+  /* passenger (rear right seat — the boarding walk targets this seat) */
+  const pax = new THREE.Group();
+  pax.add(boxMesh(0.44, 0.54, 0.3, new THREE.MeshStandardMaterial({ color: 0x3d5a7a, roughness: 0.9 }), 0, 0, 0));
+  const pHeadT = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), new THREE.MeshStandardMaterial({ color: 0xa8835c, roughness: 0.9 }));
+  pHeadT.position.set(0, 0.4, 0); pax.add(pHeadT);
+  pax.position.set(0.35, 0.85, -0.95);
+  pax.visible = false;
+  pax.userData.vehPassenger = true;
+  t.add(pax);
+  /* 4 wheels + bigger blob shadow + headlight */
+  const wFL = makeWheel(0.35, 0.24); wFL.position.set(-0.82, 0.35, 1.45); wFL.userData.vehWheel = 'FL'; t.add(wFL);
+  const wFR = makeWheel(0.35, 0.24); wFR.position.set(0.82, 0.35, 1.45); wFR.userData.vehWheel = 'FR'; t.add(wFR);
+  const wRL = makeWheel(0.35, 0.24); wRL.position.set(-0.82, 0.35, -1.45); wRL.userData.vehWheel = 'RL'; t.add(wRL);
+  const wRR = makeWheel(0.35, 0.24); wRR.position.set(0.82, 0.35, -1.45); wRR.userData.vehWheel = 'RR'; t.add(wRR);
+  const blobT = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 5.4), new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }));
+  blobT.rotation.x = -Math.PI / 2; blobT.position.y = 0.24; blobT.userData.vehBlob = true;
+  t.add(blobT);
+  t.add(cylMesh(0.06, 0.3, matDark, 0.6, 0.4, -2.2, Math.PI / 2)); /* exhaust */
+  addHeadlight(t, 0, 1.1, 2.0);
+  return t;
+}
+const taxi = buildTaxi();
+taxi.visible = false;
+scene.add(taxi);
+
+const VEHICLE_GROUPS = { tuk1: tuktuk, tuk2, taxi };
+/* Repaint the default tuk-tuk's body (matYellow is its body material — the
+   canopy stays black, the taxi and the green tuk-tuk keep their own colours). */
+function applyPaint() {
+  const p = PAINTS.find((x) => x.id === PLAYER.activeColor) || PAINTS[0];
+  matYellow.color.setHex(p.hex);
+}
+/* Switch the active vehicle: group visibility, wheels/passenger/blob
+   re-pointing, boarding seat coords, paint. Persists the choice. */
+function applyVehicle(id) {
+  const def = VEHICLES[id] || VEHICLES.tuk1;
+  PLAYER.activeVehicle = def.id;
+  savePlayer();
+  vehicle = VEHICLE_GROUPS[def.id];
+  for (const k in VEHICLE_GROUPS) VEHICLE_GROUPS[k].visible = (k === def.id);
+  const parts = vehParts(vehicle);
+  vehWheels = ['F', 'L', 'R', 'FL', 'FR', 'RL', 'RR'].map((k) => parts.wheels[k]).filter(Boolean);
+  if (parts.passenger) passenger = parts.passenger;
+  if (parts.blob) vehBlob = parts.blob;
+  PASS_SEAT = def.seat; PASS_GROUND = def.ground; PASS_MID = def.mid;
+  hidePassenger();
+  applyPaint();
+  paintProfile();
+  paintGarage();
+}
+
+/* ------------------------------------------------------------------ N6: garage + profile UI */
+/* Profile row on the start screen: name (editable), wallet, shift count.
+   `paintProfile` never clobbers the name field while the player is typing. */
+function paintProfile() {
+  const n = $('pname');
+  if (n && document.activeElement !== n && n.value !== PLAYER.name) n.value = PLAYER.name;
+  const w = $('pwallet'); if (w) w.textContent = PLAYER.wallet;
+  const s = $('pshifts'); if (s) s.textContent = PLAYER.shifts;
+  const gw = $('gwallet'); if (gw) gw.textContent = PLAYER.wallet;
+}
+/* Garage list: paints + vehicles, rebuilt on every open/purchase so prices,
+   owned state and the active item always match PLAYER. */
+function paintGarage() {
+  const pl = $('paint-list');
+  if (pl) {
+    pl.innerHTML = '';
+    for (const p of PAINTS) {
+      const owned = PLAYER.colors.indexOf(p.id) >= 0;
+      const active = PLAYER.activeColor === p.id;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'gitem' + (active ? ' on' : '');
+      b.innerHTML = '<span class="swatch" style="background:' + p.css + '"></span>' +
+        '<span class="gname">' + p.name + '</span>' +
+        '<span class="gprice">' + (active ? 'مختار ✓' : owned ? 'اختار' : p.price + ' ج') + '</span>';
+      b.addEventListener('click', () => buyPaint(p.id));
+      pl.appendChild(b);
+    }
+  }
+  const vl = $('vehicle-list');
+  if (vl) {
+    vl.innerHTML = '';
+    for (const k of ['tuk1', 'tuk2', 'taxi']) {
+      const v = VEHICLES[k];
+      const owned = PLAYER.owned.indexOf(k) >= 0;
+      const active = PLAYER.activeVehicle === k;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'gitem v' + (active ? ' on' : '');
+      b.innerHTML = '<span class="gname">' + v.name + '</span>' +
+        '<span class="gdesc">' + v.desc + ' · السرعة ×' + v.speedMult + ' · اللف ×' + v.steerMult + '</span>' +
+        '<span class="gprice">' + (active ? 'بتسوق بيه ✓' : owned ? 'اختار' : v.price + ' ج') + '</span>';
+      b.addEventListener('click', () => buyVehicle(k));
+      vl.appendChild(b);
+    }
+  }
+  paintProfile();
+}
+/* Garage feedback goes to the #gmsg line inside the garage card — the toast
+   sits under the overlay (z-index) and would be invisible while shopping. */
+function garageMsg(t, bad) {
+  const m = $('gmsg');
+  if (m) { m.textContent = t; m.classList.toggle('bad', !!bad); }
+}
+function buyPaint(id) {
+  const p = PAINTS.find((x) => x.id === id);
+  if (!p) return;
+  if (PLAYER.colors.indexOf(id) < 0) {
+    if (PLAYER.wallet < p.price) {
+      garageMsg('مش معاك فلوس كفاية — اللون ده بـ ' + p.price + ' ج ومعاك ' + PLAYER.wallet + ' ج. كمّل شيفتات!', true);
+      blip(180);
+      return;
+    }
+    PLAYER.wallet -= p.price;
+    PLAYER.colors.push(id);
+    garageMsg('اشتريت لون ' + p.name + ' بـ ' + p.price + ' ج — التوكتوك بقى ' + p.name + '!', false);
+  } else {
+    garageMsg('التوكتوك بقى ' + p.name + '.', false);
+  }
+  PLAYER.activeColor = id;
+  savePlayer();
+  applyPaint();
+  paintGarage();
+}
+function buyVehicle(id) {
+  const v = VEHICLES[id];
+  if (!v) return;
+  let bought = false;
+  if (PLAYER.owned.indexOf(id) < 0) {
+    if (PLAYER.wallet < v.price) {
+      garageMsg('مش معاك فلوس كفاية — ' + v.name + ' بـ ' + v.price + ' ج ومعاك ' + PLAYER.wallet + ' ج. كمّل شيفتات!', true);
+      blip(180);
+      return;
+    }
+    PLAYER.wallet -= v.price;
+    PLAYER.owned.push(id);
+    bought = true;
+  }
+  applyVehicle(id); /* also saves PLAYER, including the purchase */
+  garageMsg(bought
+    ? 'مبروك! اشتريت ' + v.name + ' بـ ' + v.price + ' ج — وبتسوق بيه دلوقتي.'
+    : 'بتسوق دلوقتي بـ ' + v.name + '.', false);
+}
+$('garage-open').addEventListener('click', () => { paintGarage(); garageMsg('', false); $('garage').classList.remove('hidden'); });
+$('garage-open-pause').addEventListener('click', () => { paintGarage(); garageMsg('', false); $('garage').classList.remove('hidden'); });
+$('garage-close').addEventListener('click', () => $('garage').classList.add('hidden'));
+$('pname').addEventListener('change', () => {
+  const v = $('pname').value.trim();
+  PLAYER.name = v ? v.slice(0, 20) : 'أسطى';
+  savePlayer();
+  paintProfile();
+});
+/* Init: restore the saved vehicle + paint before the first frame. */
+applyVehicle(PLAYER.activeVehicle);
 
 /* ------------------------------------------------------------------ traffic + peds */
 const lineLen = LINES.map((L) => {
@@ -1595,6 +2184,11 @@ function makeMarker(hex) {
 const markPickup = makeMarker(0x7ee0a8);
 const markDest = makeMarker(0xffd479);
 markPickup.visible = false; markDest.visible = false;
+/* One world marker per waiting passenger (green ring+pin, same look as the
+   old single pickup marker). markPickup is retired — the pool uses these. */
+const markWait = [makeMarker(0x7ee0a8), makeMarker(0x7ee0a8), makeMarker(0x7ee0a8)];
+markWait.forEach(m => { m.visible = false; });
+function hideWaitingMarkers() { for (const m of markWait) { m.visible = false; m.scale.setScalar(1); } }
 
 /* ------------------------------------------------------------------ landmarks
    Verified landmarks only (see landmarks-research.md). Lat/lon → metres with
@@ -1609,6 +2203,20 @@ markPickup.visible = false; markDest.visible = false;
    - ميدان طلعت حرب (30.9705,31.1705): x=(0.0022)*95430=209.9, z=(0.0019)*110540=210.0
    - ميدان الشون + flyover (30.9647,31.1628): x=(-0.0055)*95430=-524.9, z=(0.0077)*110540=851.2
    - محطة منشية البكري (~30.9507,31.1527): x=(-0.0156)*95430=-1488.7, z=(0.0217)*110540=2398.7
+   Task 4 (2026-12-16) — three more buildings, same projection:
+   - ألبان مشعل + ديدوسيا (Meta Places pin 30.9772,31.17158, APPROXIMATE):
+     x=(0.00328)*95430=313.0, z=(-0.0048)*110540=-530.6 (shop front); the
+     building centre sits ~6 m behind it at (315.5,-536.1) — ديدوسيا entry.
+     Roadside on شارع على الشيشينى, just off its junction with Qawatli.
+     NOT in OSM/Nominatim; Ahmed to confirm the exact spot (see NOTES.md).
+   - مطعم الاسناوي (Ahmed's coords 30.975578,31.173449):
+     x=(0.005149)*95430=491.4, z=(-0.003178)*110540=-351.3; building centre
+     (489,-345), front on the unnamed side street off شارع الجيش. (Centre
+     shifted ~2 m off the pin so the NW corner clears El Geish's edge.)
+   - سوبر ماركت فتح الله (Ahmed's coords 30.958246,31.168156):
+     x=(-0.000144)*95430=-13.7, z=(0.014154)*110540=1564.6; building centre
+     (-17.5,1572.5), front on شارع وابور النور. (Centre shifted ~8 m south
+     of the pin so the NE corner clears the road's bend.)
    The Metwally minaret height is disputed (~74 m vs ~25 m) — modelled at a
    restrained ~30 m as the tallest local element. The flyover deck runs N-S;
    its real orientation is unverified. */
@@ -1799,6 +2407,87 @@ for (const [px, pz] of [[-3, -1.5], [3, -1.5], [-3, 1.5], [3, 1.5]]) scene.add(c
 scene.add(boxMesh(8, 0.3, 4, LM.steel, -1488.7, 2.7, 2398.7));
 lmObb(-1488.7, 2398.7, 15, 3, 0, 2);
 
+/* 11 — ألبان مشعل (ground floor) + ديدوسيا (upper floors): ONE building,
+   Task 4. Dairy shop front on شارع على الشيشينى just off Qawatli (street
+   is SOUTH of the building, so the shop front + both signs face +z).
+   Placement is APPROXIMATE (Meta Places pin, not OSM — see header above
+   and NOTES.md): Ahmed to confirm the exact spot. Ground floor 3.5 m
+   (shop), two upper floors 3.1 m each (the workspace). */
+scene.add(boxMesh(16, 9.7, 12, LM.white, 315.5, 4.85, -536.1));
+scene.add(boxMesh(16.6, 0.4, 12.6, LM.concrete, 315.5, 9.9, -536.1)); // roof cornice
+scene.add(boxMesh(15, 1.0, 0.35, LM.blue, 315.5, 3.1, -529.95)); // shop fascia band
+scene.add(boxMesh(2.0, 2.6, 0.15, LM.roofDark, 315.5, 1.3, -530.0)); // shop door
+for (const wx of [311.5, 319.5]) scene.add(boxMesh(3.2, 2.0, 0.15, LM.glass, wx, 1.4, -530.0)); // shop windows
+scene.add(boxMesh(15.5, 0.18, 1.3, LM.brick, 315.5, 4.05, -529.55)); // shop awning
+for (const wx of [310, 313.5, 317.5, 321]) scene.add(boxMesh(2.2, 1.6, 0.15, LM.glass, wx, 5.2, -530.0)); // 1st-floor windows
+for (const wx of [310, 321]) scene.add(boxMesh(2.2, 1.6, 0.15, LM.glass, wx, 8.3, -530.0)); // 2nd-floor outer windows
+scene.add(boxMesh(7, 0.25, 1.0, LM.concrete, 315.5, 6.7, -529.7)); // workspace balcony slab
+scene.add(cylMesh(0.9, 1.6, LM.steel, 312, 10.9, -538)); // roof water tank
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 319, 10.3, -534)); // roof AC unit
+for (const cx of [313.6, 317.4]) scene.add(cylMesh(0.35, 0.9, LM.white, cx, 0.45, -529.3)); // milk churns by the door
+lmSignPlane(10, 1.6, lmTextTex(512, 96, (g, w, h) => {
+  g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#ffffff'; g.font = 'bold 56px sans-serif'; g.textAlign = 'center'; g.fillText('ألبان مشعل', w / 2, 60);
+  g.fillStyle = '#ffd479'; g.font = 'bold 22px sans-serif'; g.fillText('ALBAN MISHAAL • DAIRY', w / 2, 86);
+}), 315.5, 3.1, -529.6, 0);
+lmSignPlane(9, 1.8, lmTextTex(512, 96, (g, w, h) => {
+  g.fillStyle = '#f4efe2'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#20242a'; g.font = 'bold 56px sans-serif'; g.textAlign = 'center'; g.fillText('ديدوسيا', w / 2, 58);
+  g.fillStyle = '#7a5a2a'; g.font = 'bold 22px sans-serif'; g.fillText('DIDOUSIA • WORKSPACE', w / 2, 86);
+}), 315.5, 7.9, -529.95, 0);
+lmObb(315.5, -536.1, 8, 6, 0, 10);
+
+/* 12 — مطعم الاسناوي (Ahmed's coords), Task 4. Restaurant on the unnamed
+   side street just north of شارع الجيش (street is NORTH of the building,
+   so the sign + terrace face -z). Warm stone front, red-brown band and
+   awning, two terrace tables with parasols on the sidewalk. */
+scene.add(boxMesh(18, 6.5, 12, LM.stone, 489, 3.25, -345));
+scene.add(boxMesh(18.5, 0.4, 12.5, LM.roofDark, 489, 6.7, -345)); // roof slab
+scene.add(boxMesh(18, 3.2, 0.4, LM.brick, 489, 1.6, -351.1)); // ground-floor band
+scene.add(boxMesh(2.2, 2.6, 0.15, LM.roofDark, 489, 1.3, -351.35)); // door
+for (const wx of [483, 495]) scene.add(boxMesh(3.0, 2.0, 0.15, LM.glass, wx, 1.6, -351.35)); // windows
+scene.add(boxMesh(18, 0.18, 1.5, LM.brick, 489, 3.5, -351.6)); // awning
+for (const [tx, tz] of [[481.5, -353.5], [496.5, -353.5]]) { // terrace tables + parasols
+  scene.add(cylMesh(0.06, 0.75, LM.steel, tx, 0.38, tz));
+  scene.add(cylMesh(0.7, 0.08, LM.white, tx, 0.78, tz));
+  const lmPara = new THREE.Mesh(new THREE.ConeGeometry(1.1, 0.7, 10), LM.brick);
+  lmPara.position.set(tx, 2.0, tz); scene.add(lmPara);
+  scene.add(cylMesh(0.05, 1.4, LM.steel, tx, 1.3, tz));
+}
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 485, 7.1, -348)); // roof AC unit
+lmSignPlane(13, 2.4, lmTextTex(640, 128, (g, w, h) => {
+  g.fillStyle = '#8d2f2f'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#ffffff'; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.fillText('مطعم الاسناوي', w / 2, 66);
+  g.fillStyle = '#ffd479'; g.font = 'bold 24px sans-serif'; g.fillText('EL-ESNAWY RESTAURANT', w / 2, 106);
+}), 489, 5.0, -351.25, Math.PI);
+lmSignPlane(6, 1.8, lmTextTex(320, 96, (g, w, h) => {
+  g.fillStyle = '#8d2f2f'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#ffffff'; g.font = 'bold 52px sans-serif'; g.textAlign = 'center'; g.fillText('الاسناوي', w / 2, 64);
+}), 498.15, 4.9, -345, Math.PI / 2);
+lmObb(489, -345, 9, 6, 0, 7);
+
+/* 13 — سوبر ماركت فتح الله (Ahmed's coords), Task 4. Supermarket on
+   شارع وابور النور (street is NORTH of the building, so the sign + glass
+   front face -z). Big white box, blue sign fascia, glass shopfront. */
+scene.add(boxMesh(20, 6.5, 14, LM.white, -17.5, 3.25, 1572.5));
+scene.add(boxMesh(20.5, 0.4, 14.5, LM.roofDark, -17.5, 6.7, 1572.5)); // roof slab
+scene.add(boxMesh(19, 2.2, 0.4, LM.blue, -17.5, 5.0, 1565.4)); // sign fascia band
+for (const wx of [-26, -22.5, -12.5, -9]) scene.add(boxMesh(3.0, 2.6, 0.15, LM.glass, wx, 1.8, 1565.4)); // glass front
+scene.add(boxMesh(2.4, 2.8, 0.15, LM.roofDark, -17.5, 1.4, 1565.4)); // door
+scene.add(boxMesh(20, 0.18, 1.6, LM.blue, -17.5, 3.6, 1564.8)); // awning
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, -23, 7.1, 1570)); // roof AC unit
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, -12, 7.1, 1575)); // roof AC unit
+lmSignPlane(14, 2.0, lmTextTex(768, 112, (g, w, h) => {
+  g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#ffffff'; g.font = 'bold 58px sans-serif'; g.textAlign = 'center'; g.fillText('سوبر ماركت فتح الله', w / 2, 68);
+  g.fillStyle = '#ffd479'; g.font = 'bold 22px sans-serif'; g.fillText('FATHALLAH SUPERMARKET', w / 2, 98);
+}), -17.5, 5.0, 1565.1, Math.PI);
+lmSignPlane(6, 1.8, lmTextTex(320, 96, (g, w, h) => {
+  g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#ffffff'; g.font = 'bold 52px sans-serif'; g.textAlign = 'center'; g.fillText('فتح الله', w / 2, 64);
+}), -7.35, 5.0, 1572.5, Math.PI / 2);
+lmObb(-17.5, 1572.5, 10, 7, 0, 7);
+
 /* ------------------------------------------------------------------ player */
 const player = { x: 0, z: 0, ang: 0, speed: 0, wheelSpin: 0, bump: 0 };
 (function startPos() {
@@ -1902,7 +2591,7 @@ function updateLights(dt, braking, turn) {
    the current bob offset so the dev hooks can read it. */
 let suspPitch = 0, suspT = 0;
 function updatePlayer(dt) {
-  const maxSp = SET.topSpeed / 3.6;
+  const maxSp = effTopSpeed() / 3.6; /* N6: difficulty base × active vehicle */
   const accel = 4.6, brakePow = 9.5;
   if (keys.gas) player.speed += accel * dt;
   else if (keys.brake) player.speed -= brakePow * dt;
@@ -1931,7 +2620,7 @@ function updatePlayer(dt) {
   const grip = Math.max(
     clamp(Math.abs(player.speed) / 3.2, 0, 1) * (1 - 0.42 * clamp(Math.abs(player.speed) / maxSp, 0, 1)),
     turn !== 0 && Math.abs(player.speed) < 1 ? 0.3 : 0);
-  player.ang -= turn * SET.steering * 1.55 * grip * dt * (player.speed < 0 ? -1 : 1);
+  player.ang -= turn * effSteering() * 1.55 * grip * dt * (player.speed < 0 ? -1 : 1); /* N6: vehicle steering */
 
   const fx = Math.sin(player.ang), fz = Math.cos(player.ang);
   player.x += fx * player.speed * dt;
@@ -1963,7 +2652,7 @@ function updatePlayer(dt) {
   player.z = clamp(player.z, -lim, lim);
 
   player.wheelSpin += player.speed * dt * 2.6;
-  wF.rotation.x = wL.rotation.x = wR.rotation.x = player.wheelSpin;
+  for (const w of vehWheels) w.rotation.x = player.wheelSpin; /* N6: active vehicle's wheels */
 
   /* Phase 2 — lights: brake lights glow while braking; the indicator on the
      turning side blinks. */
@@ -1974,7 +2663,8 @@ function updatePlayer(dt) {
      tiny (±0.03 rad / ±0.035 m) so the body never looks broken. YXZ order so
      pitch is about the tuk-tuk's own lateral axis whatever the heading is
      (with the default XYZ order it would pitch about the world X axis). */
-  tuktuk.rotation.order = 'YXZ';
+  /* N6 — `vehicle` is the active group (tuk-tuk / green tuk-tuk / taxi). */
+  vehicle.rotation.order = 'YXZ';
   const pitchTarget = ((keys.brake ? 0.028 : 0) - (keys.gas ? 0.02 : 0)) * clamp(Math.abs(player.speed) / 4, 0, 1);
   suspPitch += (pitchTarget - suspPitch) * Math.min(1, 5 * dt);
   suspT += dt * (5 + Math.abs(player.speed) * 1.1);
@@ -1983,12 +2673,12 @@ function updatePlayer(dt) {
     ? Math.sin(suspT) * bobAmp
     : (Math.sin(suspT) * 0.6 + Math.sin(suspT * 1.7 + 1.3) * 0.4) * bobAmp;
   player.bump = suspBob;
-  tuktuk.position.set(player.x, suspBob, player.z);
-  tuktuk.rotation.y = player.ang;
-  tuktuk.rotation.x = suspPitch;
-  tuktuk.rotation.z = clamp(turn * 0.035 * grip, -0.05, 0.05);
-  blob.rotation.z = 0;
-  blob.position.y = 0.24 - suspBob; /* keep the fake shadow glued to the road */
+  vehicle.position.set(player.x, suspBob, player.z);
+  vehicle.rotation.y = player.ang;
+  vehicle.rotation.x = suspPitch;
+  vehicle.rotation.z = clamp(turn * 0.035 * grip, -0.05, 0.05);
+  vehBlob.rotation.z = 0;
+  vehBlob.position.y = 0.24 - suspBob; /* keep the fake shadow glued to the road */
 }
 
 /* ------------------------------------------------------------------ camera */
@@ -2341,7 +3031,67 @@ function updatePolice(dt) {
 }
 
 /* ------------------------------------------------------------------ fares */
-const game = { money: 0, fares: 0, best: 0, state: 'pickup', tx: 0, tz: 0, timeLeft: 0, limit: 0, dist: 0, tripDist: 0, chaseT: 0, caughtT: 0, destName: '', fareHits: 0, mood: null, runT0: 0 };
+const game = { money: 0, fares: 0, best: 0, state: 'pickup', tx: 0, tz: 0, timeLeft: 0, limit: 0, dist: 0, tripDist: 0, chaseT: 0, caughtT: 0, destName: '', fareHits: 0, mood: null, runT0: 0, waiting: [], tourPinX: 0, tourPinZ: 0, tourPinTrig: 0, warnSec: 0 };
+
+/* N1 — landmark tour (Task 5a): the 13 modelled landmark sites, built from
+   DESTINATIONS. نادي بلدية المحلة has no 3D model so it is not a tour stop,
+   and ألبان مشعل + ديدوسيا share one building, so they are one stop
+   («ألبان مشعل وديدوسيا» at the shop-front pin). 15 entries − 1 unmodelled
+   − 1 merged = 13 stops, each with a real 3D model to drive up to. */
+const TOUR_STOPS = (typeof DESTINATIONS !== 'undefined' ? DESTINATIONS : [])
+  .filter((d) => d.id !== 'baladeya-club' && d.id !== 'didousia')
+  .map((d) => d.id === 'alban-mishaal'
+    ? { id: 'alban-didousia', name: 'ألبان مشعل وديدوسيا', category: d.category, x: d.x, z: d.z }
+    : { id: d.id, name: d.name, category: d.category, x: d.x, z: d.z });
+/* tour = { order: [stops in visit order], idx: index of the current stop }. */
+let tour = null;
+/* Greedy nearest-neighbour order from the player's position, so the tour
+   flows from landmark to landmark instead of zig-zagging across the map. */
+function tourOrder() {
+  const rest = TOUR_STOPS.slice();
+  const order = [];
+  let cx = player.x, cz = player.z;
+  while (rest.length) {
+    let bi = 0, bd = Infinity;
+    for (let i = 0; i < rest.length; i++) {
+      const d = Math.hypot(rest[i].x - cx, rest[i].z - cz);
+      if (d < bd) { bd = d; bi = i; }
+    }
+    const s = rest.splice(bi, 1)[0];
+    order.push(s); cx = s.x; cz = s.z;
+  }
+  return order;
+}
+/* Point the shared route/arrow/minimap machinery at the current tour stop
+   (game.tx/tz + the yellow destination marker, same as a fare dropoff).
+   The target is the NEAREST ROAD POINT to the landmark pin, not the pin
+   itself: pins sit in the middle of buildings (the mall pin is 32 m inside
+   its OBB, the stadium pin 236 m from the nearest road), so a pin target
+   can never be reached by driving. The marker sits on that road point too;
+   the minimap pulse ring stays on the pin itself. Check-off (updateFare)
+   accepts either the road point (9 m trigger) or the pin within
+   tourPinTrig — the pin rule covers the two stops whose road point falls
+   inside the landmark's OBB (mall, Metwally: the player gets pushed to the
+   OBB edge, 25–32 m out, but still 33–36 m from the pin, inside the
+   pin trigger). tourPinTrig is capped at 60 m so it can never swallow a
+   neighbouring stop (closest pair, stadium/clock tower, is 65 m apart). */
+function setTourTarget() {
+  const stop = tour && tour.order[tour.idx];
+  if (!stop) return;
+  const nr = nearestRoad(stop.x, stop.z, 400);
+  const rx = nr ? nr.cx : stop.x, rz = nr ? nr.cz : stop.z;
+  const roadD = nr ? nr.d : 0;
+  game.tx = rx; game.tz = rz; game.destName = stop.name;
+  game.tourPinX = stop.x; game.tourPinZ = stop.z;
+  game.tourPinTrig = Math.min(roadD + 40, 60);
+  markDest.position.set(rx, 0, rz); markDest.visible = true;
+  updateTask();
+}
+/* Multi-passenger pool (Task 1): ~3 waiting passengers at once in fare/rush
+   modes. game.waiting holds {x, z} road points; game.tx/tz always point at
+   the NEAREST waiting one (so the route line, HUD arrow and minimap target
+   keep working off the same fields). The shift still ends after 3 COMPLETED
+   fares (game.fares), not after 3 pickups. */
 try { game.best = parseInt(localStorage.getItem('tuktuk3.best') || '0', 10) || 0; } catch (e) {}
 { const _b = $('best'); if (_b) _b.textContent = game.best; }
 
@@ -2373,15 +3123,40 @@ function pickMood() {
 /* Generic run end (Phase 6): shared by the shift end, chase win/caught and
    rush win/fail. `label`/`value` fill the overlay's second line
    (مشاوير: N / صمدت: N ث). */
-function endRun(title, text, label, value) {
+function endRun(title, text, label, value, jingle) {
   if (game.state === 'over') return;
   game.state = 'over';
   running = false;
+  /* Task 6 — win jingle on shift/rush/chase/tour wins (call sites pass
+     true); caught / failed runs stay silent. */
+  if (jingle) sfxJingle();
+  /* N6 — bank the run's earnings into the local player wallet (fare/rush
+     only — the chase escape bonus and tour/free pay nothing into the wallet).
+     A completed shift/rush run also counts toward PLAYER.shifts. This runs
+     once per run (the guard above), and partial money from a failed shift
+     still banks — you keep what you earned. */
+  let banked = 0;
+  if ((SET.mode === 'fare' || SET.mode === 'rush') && game.money > 0) {
+    banked = game.money;
+    PLAYER.wallet += banked;
+    if ((SET.mode === 'fare' && game.fares >= SHIFT_FARES) ||
+        (SET.mode === 'rush' && game.fares >= RUSH_FARES)) PLAYER.shifts += 1;
+    savePlayer();
+  }
+  game.banked = banked;
   markPickup.visible = false;
+  hideWaitingMarkers();
   markDest.visible = false;
   hidePassenger();
   $('overmoney').textContent = game.money;
   $('overfares').textContent = value;
+  const _wr = $('overwalletrow');
+  if (_wr) {
+    _wr.style.display = banked > 0 ? '' : 'none';
+    const _bk = $('overbanked'); if (_bk) _bk.textContent = banked;
+    const _wl = $('overwallet'); if (_wl) _wl.textContent = PLAYER.wallet;
+  }
+  paintProfile();
   const _l = $('overlabel'); if (_l) _l.textContent = label;
   $('overtext').textContent = text;
   const _t = $('overtitle'); if (_t) _t.textContent = title;
@@ -2405,7 +3180,7 @@ function endRun(title, text, label, value) {
 const SHIFT_FARES = 3;
 function endShift() {
   if (game.fares < SHIFT_FARES || game.state === 'over') return;
-  endRun('خلص الشيفت!', 'خلصت الشيفت! عملت ' + game.money + ' ج في ' + game.fares + ' مشاوير.', 'مشاوير:', game.fares);
+  endRun('خلص الشيفت!', 'خلصت الشيفت! عملت ' + game.money + ' ج في ' + game.fares + ' مشاوير.', 'مشاوير:', game.fares, true);
 }
 
 function roadPointNear(min, max) {
@@ -2417,18 +3192,66 @@ function roadPointNear(min, max) {
   }
   return lineAt(pick(drivable), rand(0, 60));
 }
+const WAITING_N = 3, WAITING_MIN_SEP = 150;
+/* Nearest waiting passenger + distance, or null when the pool is empty. */
+function nearestWaiting() {
+  let best = null, bestD = Infinity;
+  for (const w of game.waiting) {
+    const d = Math.hypot(w.x - player.x, w.z - player.z);
+    if (d < bestD) { bestD = d; best = w; }
+  }
+  return best ? { w: best, d: bestD } : null;
+}
+/* Point game.tx/tz at the nearest waiting passenger (route line, HUD arrow
+   and minimap all read those fields). */
+function syncPickupTarget() {
+  const n = nearestWaiting();
+  if (n) { game.tx = n.w.x; game.tz = n.w.z; game.dist = n.d; }
+}
+/* A road point spread away from the other waiting passengers (≥150 m apart
+   so they land in different areas, not clustered) and 60–450 m from the
+   player. Rejection-samples; falls back to the best-separated candidate. */
+function pickWaitingSpot() {
+  let fallback = null;
+  for (let i = 0; i < 60; i++) {
+    const p = roadPointNear(60, 450);
+    let ok = true, minSep = Infinity;
+    for (const w of game.waiting) {
+      const d = Math.hypot(w.x - p.x, w.z - p.z);
+      minSep = Math.min(minSep, d);
+      if (d < WAITING_MIN_SEP) { ok = false; break; }
+    }
+    if (ok) return p;
+    if (!fallback || minSep > fallback.sep) fallback = { p, sep: minSep };
+  }
+  return fallback ? fallback.p : roadPointNear(60, 450);
+}
+function syncWaitingMarkers() {
+  for (let i = 0; i < markWait.length; i++) {
+    const w = game.waiting[i];
+    if (w) { markWait[i].position.set(w.x, 0, w.z); markWait[i].visible = true; markWait[i].scale.setScalar(1); }
+    else { markWait[i].visible = false; markWait[i].scale.setScalar(1); }
+  }
+}
+/* Top the waiting pool back up to WAITING_N (called at run start and after
+   every dropoff/timeout, so ~3 are always waiting). */
+function refillWaiting() {
+  while (game.waiting.length < WAITING_N) game.waiting.push(pickWaitingSpot());
+  syncWaitingMarkers();
+  syncPickupTarget();
+}
 function newFare() {
   if (SET.mode === 'fare' && game.fares >= SHIFT_FARES) { endShift(); return; }
   if (SET.mode === 'rush' && game.fares >= RUSH_FARES) {
-    endRun('خلصت زحمة الذروة!', 'عملت ' + game.money + ' ج في ' + game.fares + ' مشاوير وسط الزحمة. برافو!', 'مشاوير:', game.fares);
+    endRun('خلصت زحمة الذروة!', 'عملت ' + game.money + ' ج في ' + game.fares + ' مشاوير وسط الزحمة. برافو!', 'مشاوير:', game.fares, true);
     return;
   }
-  const p = roadPointNear(60, 190);
-  game.state = 'pickup'; game.tx = p.x; game.tz = p.z; game.timeLeft = 0; game.limit = 0;
-  game.destName = ''; game.mood = null; game.fareHits = 0;
-  markPickup.position.set(p.x, 0, p.z); markPickup.visible = true;
+  refillWaiting();
+  game.state = 'pickup'; game.timeLeft = 0; game.limit = 0;
+  game.destName = ''; game.mood = null; game.fareHits = 0; game.warnSec = 0;
   markDest.visible = false; hidePassenger();
-  toast('راكب على بُعد ' + Math.round(Math.hypot(p.x - player.x, p.z - player.z)) + ' م', '');
+  const n = nearestWaiting();
+  toast(n ? game.waiting.length + ' ركاب مستنيين — أقرب واحد على بُعد ' + Math.round(n.d) + ' م' : 'راكب على بُعد …', '');
   updateTask();
 }
 function pickupFare() {
@@ -2452,17 +3275,25 @@ function pickupFare() {
   const baseLimit = SET.mode === 'rush' ? d / (D.timerDiv * 1.2) + D.timerBase * 0.7 : d / D.timerDiv + D.timerBase;
   game.limit = baseLimit * game.mood.timerMult;
   game.timeLeft = game.limit;
+  game.warnSec = 0;
   markPickup.visible = false;
   markDest.position.set(p.x, 0, p.z); markDest.visible = true;
   startBoarding();
+  sfxBoard(); /* Task 6 — boarding hop, delayed 0.3 s inside sfxBoard */
   /* Phase 6 — boarding line varies (never repeats the previous one); the
      mood is flagged up front so the player knows the deal. */
   const bl = pickLine(BOARD_LINES, lastBoard); lastBoard = bl.idx;
   const moodPre = game.mood.key === 'hurried' ? 'مستعجل! ' : game.mood.key === 'relaxed' ? 'على مهلك — ' : '';
   toast(game.destName ? '«' + moodPre + bl.line.replace('{D}', game.destName) + '» · ' + Math.round(d) + ' م' : 'وصّل · ' + Math.round(d) + ' م', 'good');
-  blip(660);
+  sfxPickup(); /* Task 6 — pickup chime (was blip 660) */
   updateTask();
 }
+/* N6 — the fare flow parks a setTimeout (next fare / shift end) after every
+   dropoff. startGame() clears it: without this, a restart (or a mode
+   switch + restart) inside that ~1 s window lets the stale timer fire into
+   the fresh run — newFare() would drag a free/chase/tour run back to
+   'pickup', and a stale rush endRun() would end the new run outright. */
+let fareTimer = null;
 function finishFare() {
   if (game.state !== 'dropoff') return;
   game.state = 'done';
@@ -2488,27 +3319,29 @@ function finishFare() {
      thanks line, never the same as the previous fare's. */
   const th = pickLine(THANKS_LINES, lastThanks); lastThanks = th.idx;
   toast(th.line + ' +' + total + ' ج (أجرة ' + base + ' + بقشيش ' + tip + (clean ? ' + قيادة نظيفة ' + clean : '') + ')', 'good');
-  blip(880);
+  sfxDropoff(); /* Task 6 — dropoff chime (was blip 880) */
+  sfxCash(); /* Task 6 — cha-ching, staggered just after the chime */
   markDest.visible = false;
   startAlighting();
-  if (SET.mode === 'fare' && game.fares >= SHIFT_FARES) { setTimeout(endShift, 900); return; }
+  if (SET.mode === 'fare' && game.fares >= SHIFT_FARES) { fareTimer = setTimeout(endShift, 900); return; }
   if (SET.mode === 'rush' && game.fares >= RUSH_FARES) {
-    setTimeout(() => endRun('خلصت زحمة الذروة!', 'عملت ' + game.money + ' ج في ' + game.fares + ' مشاوير وسط الزحمة. برافو!', 'مشاوير:', game.fares), 900);
+    fareTimer = setTimeout(() => endRun('خلصت زحمة الذروة!', 'عملت ' + game.money + ' ج في ' + game.fares + ' مشاوير وسط الزحمة. برافو!', 'مشاوير:', game.fares, true), 900);
     return;
   }
-  setTimeout(newFare, 900);
+  fareTimer = setTimeout(newFare, 900);
 }
 function failFare() {
   if (game.state !== 'dropoff') return;
   game.state = 'done';
   toast('خلص الوقت!', 'bad');
+  sfxCancel(); /* Task 6 — timeout alert (two descending notes) */
   markDest.visible = false; startAlighting();
   /* Rush hour: one timed-out fare ends the run. Normal fares just get a new one. */
   if (SET.mode === 'rush') {
     endRun('الزحمة غلبتك!', 'الوقت خلص والراكب نزل وسط الزحمة. عملت ' + game.money + ' ج في ' + game.fares + ' مشاوير.', 'مشاوير:', game.fares);
     return;
   }
-  setTimeout(newFare, 1100);
+  fareTimer = setTimeout(newFare, 1100);
 }
 function updateFare(dt) {
   /* Chase mode: survive the timer; the win is checked here, the caught check
@@ -2517,7 +3350,33 @@ function updateFare(dt) {
     game.chaseT += dt;
     if (game.chaseT >= CHASE_SURVIVE) {
       game.money += 150; // escape bonus
-      endRun('هربت من المرور!', 'صمدت ' + CHASE_SURVIVE + ' ثانية والمرور زهق منك. مكافأة الهروب +150 ج.', 'صمدت:', CHASE_SURVIVE);
+      endRun('هربت من المرور!', 'صمدت ' + CHASE_SURVIVE + ' ثانية والمرور زهق منك. مكافأة الهروب +150 ج.', 'صمدت:', CHASE_SURVIVE, true);
+    }
+    return;
+  }
+  /* N1 — tour mode: no timer, no fares. Drive up to the current landmark
+     (same trigger distance as a dropoff) to check it off, then the next
+     stop becomes the target; finishing all 13 ends the run. */
+  if (game.state === 'tour') {
+    const stop = tour && tour.order[tour.idx];
+    if (!stop) return;
+    markDest.rotation.y += dt * 1.2;
+    const td = Math.hypot(game.tx - player.x, game.tz - player.z);
+    game.dist = td;
+    /* Check-off: at the road point, or close enough to the landmark pin
+       (see setTourTarget — the pin rule covers stops whose road point
+       falls inside the landmark's OBB). */
+    const pd = Math.hypot((game.tourPinX || 0) - player.x, (game.tourPinZ || 0) - player.z);
+    if (td < diffParams().trigger || pd < (game.tourPinTrig || 0)) {
+      tour.idx++;
+      blip(880);
+      if (tour.idx >= tour.order.length) {
+        markDest.visible = false;
+        endRun('خلصت الجولة!', 'زرت كل المعالم الـ ' + tour.order.length + ' في المحلة. برافو!', 'معالم:', tour.order.length, true);
+      } else {
+        toast('✓ ' + stop.name + ' — ' + tour.idx + '/' + tour.order.length + ' معلم', 'good');
+        setTourTarget();
+      }
     }
     return;
   }
@@ -2526,10 +3385,31 @@ function updateFare(dt) {
   game.dist = d;
   const trig = diffParams().trigger;
   if (game.state === 'pickup') {
-    markPickup.rotation.y += dt * 1.2;
-    if (d < trig) pickupFare();
+    /* Multi-passenger: the target is always the NEAREST waiting passenger;
+       driving into any one of them boards that one, the rest stay waiting. */
+    const n = nearestWaiting();
+    if (n) { game.tx = n.w.x; game.tz = n.w.z; game.dist = n.d; }
+    const tNow = performance.now() / 1000;
+    for (let i = 0; i < markWait.length; i++) {
+      const m = markWait[i], w = game.waiting[i];
+      if (!m.visible || !w) continue;
+      m.rotation.y += dt * 1.2;
+      /* Nearest passenger is highlighted: slightly bigger + pulsing. */
+      m.scale.setScalar(n && w === n.w ? 1.15 + Math.sin(tNow * 4) * 0.08 : 1);
+    }
+    if (n && n.d < trig) {
+      game.waiting.splice(game.waiting.indexOf(n.w), 1);
+      syncWaitingMarkers();
+      pickupFare();
+    }
   } else if (game.state === 'dropoff') {
     game.timeLeft -= dt;
+    /* Task 6 — timer warning: one beep per whole second in the last 10 s
+       (game.warnSec remembers the last second beeped, so it can't stack). */
+    if (game.timeLeft <= 10 && game.timeLeft > 0) {
+      const s = Math.ceil(game.timeLeft);
+      if (s !== game.warnSec) { game.warnSec = s; sfxWarn(); }
+    }
     markDest.rotation.y += dt * 1.2;
     if (d < trig) finishFare();
     else if (game.timeLeft <= 0) failFare();
@@ -2544,9 +3424,9 @@ let hitCooldown = 0, hitGrace = 0;
 function checkHits(dt) {
   if (hitGrace > 0) { hitGrace -= dt; return; }
   if (hitCooldown > 0) { hitCooldown -= dt; return; }
-  /* Fares, chase and free roam all collide (the player always slows down);
-     only fare modes lose money/time. 'done'/'over' never collide. */
-  if (game.state !== 'pickup' && game.state !== 'dropoff' && game.state !== 'chase' && game.state !== 'free') return;
+  /* Fares, chase, tour and free roam all collide (the player always slows
+     down); only fare modes lose money/time. 'done'/'over' never collide. */
+  if (game.state !== 'pickup' && game.state !== 'dropoff' && game.state !== 'chase' && game.state !== 'free' && game.state !== 'tour') return;
   const inFare = game.state === 'dropoff';
   const nCars = effTraffic();
   for (let i = 0; i < nCars; i++) {
@@ -2558,7 +3438,7 @@ function checkHits(dt) {
       if (inFare) { game.timeLeft = Math.max(0, game.timeLeft - 5); game.fareHits = (game.fareHits || 0) + 1; toast('خبطت عربية! −5 ث', 'bad'); }
       else if (game.state === 'pickup') { game.money = Math.max(0, game.money - 5); toast('خبطت عربية! −5 ج', 'bad'); }
       else toast('خبطت عربية!', 'bad');
-      blip(180);
+      sfxThudCar(); /* Task 6 — car thud (was blip 180) */
       return;
     }
   }
@@ -2575,7 +3455,7 @@ function checkHits(dt) {
       if (inFare) { game.timeLeft = Math.max(0, game.timeLeft - 3); game.fareHits = (game.fareHits || 0) + 1; toast('خبطت حد! −3 ث', 'bad'); }
       else if (game.state === 'pickup') { game.money = Math.max(0, game.money - 3); toast('خبطت حد! −3 ج', 'bad'); }
       else toast('خبطت حد!', 'bad');
-      blip(180);
+      sfxThudPed(); /* Task 6 — ped bump, softer + higher than the car thud (was blip 180) */
       return;
     }
   }
@@ -2585,11 +3465,22 @@ function checkHits(dt) {
 let hudT = 0;
 const elMoney = $('money'), elFares = $('fares'), elTask = $('taskline'),
   elStreet = $('street'), elTimerWrap = $('timerwrap'), elTimer = $('timerfill'),
+  elWallet = $('wallet'), /* N6: wallet balance on the HUD */
   elArrow = $('arrow'), elArrowT = $('arrowt');
 function updateTask() {
   if (game.state === 'free') elTask.textContent = 'طيران حر — سوق براحتك';
+  else if (game.state === 'tour') {
+    /* N1 — tour: current stop + progress (distance is appended live by
+       updateHUD, same as the pickup line). */
+    const stop = tour && tour.order[tour.idx];
+    elTask.textContent = stop
+      ? 'جولة المعالم — ' + stop.name + ' · ' + (tour.idx + 1) + '/' + tour.order.length
+      : 'جولة المعالم';
+  }
   else if (game.state === 'chase') elTask.textContent = 'اهرب من المرور! صمدت ' + Math.ceil(game.chaseT || 0) + ' / ' + CHASE_SURVIVE + ' ث';
-  else if (game.state === 'pickup') elTask.textContent = SET.mode === 'rush' ? 'روح ناحية الراكب — زحمة!' : 'روح ناحية الراكب';
+  else if (game.state === 'pickup') elTask.textContent = game.waiting.length > 1
+    ? game.waiting.length + ' ركاب مستنيين — اختار أقرب واحد' + (SET.mode === 'rush' ? ' — زحمة!' : '')
+    : (SET.mode === 'rush' ? 'روح ناحية الراكب — زحمة!' : 'روح ناحية الراكب');
   else if (game.state === 'dropoff') {
     /* Phase 6 — the mood rides along on the task line, so a hurried
        passenger's pressure stays visible for the whole trip. */
@@ -2609,14 +3500,107 @@ function toast(msg, cls) {
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { t.className = ''; }, 1400);
 }
+/* ------------------------------------------------------------------ compass (N1, Task 5a)
+   Heading from player.ang: forward is (sin ang, cos ang) in (x east, z
+   south), so north is -z and the compass bearing is atan2(east, north). */
+function headingDeg() {
+  return (Math.atan2(Math.sin(player.ang), -Math.cos(player.ang)) * 180 / Math.PI + 360) % 360;
+}
+function compassName(h) {
+  if (h < 22.5 || h >= 337.5) return 'شمال';
+  if (h < 67.5) return 'شمال شرق';
+  if (h < 112.5) return 'شرق';
+  if (h < 157.5) return 'جنوب شرق';
+  if (h < 202.5) return 'جنوب';
+  if (h < 247.5) return 'جنوب غرب';
+  if (h < 292.5) return 'غرب';
+  return 'شمال غرب';
+}
+/* Nearest DESTINATIONS entries with distance + relative bearing (0 = dead
+   ahead, + = to the right). Shared by the compass strip and the minimap
+   edge arrows. */
+function nearestLandmarks(n) {
+  if (typeof DESTINATIONS === 'undefined') return [];
+  const h = headingDeg();
+  return DESTINATIONS.map((d) => {
+    const dx = d.x - player.x, dz = d.z - player.z;
+    const brg = (Math.atan2(dx, -dz) * 180 / Math.PI + 360) % 360;
+    return { id: d.id, name: d.name, category: d.category, x: d.x, z: d.z,
+      d: Math.hypot(dx, dz), rel: ((brg - h + 540) % 360) - 180 };
+  }).sort((a, b) => a.d - b.d).slice(0, n);
+}
+const elCompassStrip = $('compass-strip'), elCompassNear = $('compass-near');
+const cctx = elCompassStrip ? elCompassStrip.getContext('2d') : null;
+const CARD_NAMES = { 0: 'شمال', 45: 'شمال شرق', 90: 'شرق', 135: 'جنوب شرق', 180: 'جنوب', 225: 'جنوب غرب', 270: 'غرب', 315: 'شمال غرب' };
+function drawCompassStrip(h) {
+  if (!cctx) return;
+  const W = elCompassStrip.width, H = elCompassStrip.height;
+  cctx.clearRect(0, 0, W, H);
+  const span = 150; /* degrees visible across the strip */
+  const px = W / span, cx = W / 2;
+  cctx.textAlign = 'center'; cctx.textBaseline = 'middle';
+  const start = Math.floor((h - span / 2) / 15) * 15;
+  for (let d = start; d <= h + span / 2; d += 15) {
+    const dn = ((d % 360) + 360) % 360;
+    const x = cx + (((d - h + 540) % 360) - 180) * px;
+    const isCard = dn % 90 === 0, isMid = dn % 45 === 0;
+    cctx.strokeStyle = 'rgba(255,255,255,.85)';
+    cctx.lineWidth = isCard ? 3 : isMid ? 2 : 1;
+    cctx.beginPath(); cctx.moveTo(x, 6); cctx.lineTo(x, isCard ? 22 : isMid ? 17 : 12); cctx.stroke();
+    if (isCard) {
+      cctx.fillStyle = '#ffd479'; cctx.font = 'bold 18px Cairo, Tahoma, sans-serif';
+      cctx.fillText(CARD_NAMES[dn], x, 36);
+    } else if (isMid) {
+      cctx.fillStyle = 'rgba(255,255,255,.75)'; cctx.font = '13px Cairo, Tahoma, sans-serif';
+      cctx.fillText(CARD_NAMES[dn], x, 36);
+    }
+  }
+  /* Centre caret + live heading readout. */
+  cctx.fillStyle = '#ff9d5c';
+  cctx.beginPath(); cctx.moveTo(cx - 7, 0); cctx.lineTo(cx + 7, 0); cctx.lineTo(cx, 9); cctx.closePath(); cctx.fill();
+  cctx.fillStyle = '#fff'; cctx.font = 'bold 15px Cairo, Tahoma, sans-serif';
+  cctx.fillText(compassName(h) + ' ' + Math.round(h) + '°', cx, 56);
+}
+const COMPASS_ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
+let compassCache = '';
+function updateCompass() {
+  const h = headingDeg();
+  if (cctx) drawCompassStrip(h);
+  if (elCompassNear) {
+    const html = nearestLandmarks(3).map((n) =>
+      '<span>' + COMPASS_ARROWS[((Math.round(n.rel / 45) % 8) + 8) % 8] + ' ' + n.name + ' · ' + Math.round(n.d) + ' م</span>'
+    ).join(' &nbsp;•&nbsp; ');
+    if (html !== compassCache) { compassCache = html; elCompassNear.innerHTML = html; }
+  }
+}
+
 function updateHUD(dt) {
   hudT += dt;
   if (hudT < 0.1) return;
   hudT = 0;
   elMoney.textContent = game.money;
   elFares.textContent = game.fares;
+  if (elWallet) elWallet.textContent = PLAYER.wallet; /* N6: wallet on the HUD */
   /* Chase countdown on the task line (refreshed with the HUD, 10x/sec). */
   if (game.state === 'chase') elTask.textContent = 'اهرب من المرور! صمدت ' + Math.ceil(game.chaseT || 0) + ' / ' + CHASE_SURVIVE + ' ث';
+  /* Pickup task line, live: how many are waiting + distance to the nearest. */
+  if (game.state === 'pickup') {
+    const n = nearestWaiting();
+    elTask.textContent = game.waiting.length > 1
+      ? game.waiting.length + ' ركاب مستنيين — أقرب واحد على بُعد ' + (n ? Math.round(n.d) : '…') + ' م' + (SET.mode === 'rush' ? ' — زحمة!' : '')
+      : (SET.mode === 'rush' ? 'روح ناحية الراكب — زحمة!' : 'روح ناحية الراكب');
+  }
+  /* N1 — tour task line, live: current stop + progress + distance to the
+     drive-to point (game.tx/tz, the nearest road point to the landmark). */
+  if (game.state === 'tour') {
+    const stop = tour && tour.order[tour.idx];
+    if (stop) {
+      const d = Math.round(Math.hypot(game.tx - player.x, game.tz - player.z));
+      elTask.textContent = 'جولة المعالم — ' + stop.name + ' · ' + (tour.idx + 1) + '/' + tour.order.length + ' · ' + d + ' م';
+    }
+  }
+  /* N1 — compass: heading strip + nearest landmarks, live (10 Hz with the HUD). */
+  updateCompass();
   const nm = roadAhead && roadAhead.seg ? roadAhead.seg.name : '';
   if (elStreet.textContent !== nm) elStreet.textContent = nm || '';
   if (game.state === 'dropoff') {
@@ -2627,8 +3611,9 @@ function updateHUD(dt) {
   } else elTimerWrap.classList.remove('on');
 
   /* Arrow: fare target in fare modes; nearest police car in chase mode
-     (so you can see where the threat is); hidden in free roam. */
-  let ax = game.tx, az = game.tz, showArrow = game.state === 'pickup' || game.state === 'dropoff';
+     (so you can see where the threat is); tour target in tour mode;
+     hidden in free roam. */
+  let ax = game.tx, az = game.tz, showArrow = game.state === 'pickup' || game.state === 'dropoff' || game.state === 'tour';
   if (game.state === 'chase') {
     let best = null, bestD = Infinity;
     for (const po of police) {
@@ -2660,24 +3645,33 @@ if (typeof POIS !== 'undefined') {
 }
 
 /* ------------------------------------------------------------------ audio */
-let actx = null, engOsc = null, engGain = null, engFilter = null;
+let actx = null, engOsc = null, engOsc2 = null, engGain = null, engFilter = null;
 function ensureAudio() {
-  if (!SET.sound || actx) return;
+  if (actx) return;
+  /* Task 6 — the context is shared by the engine AND the effects: it is
+     created on demand even when the engine master (SET.sound) is off, so
+     SET.sfx can still play. updateAudio keeps the engine silent then. */
   try {
     actx = new (window.AudioContext || window.webkitAudioContext)();
     engOsc = actx.createOscillator(); engOsc.type = 'sawtooth';
+    /* Task 6 — second sawtooth, +8 cents detune: a slightly fatter hum
+       for almost no cost (same filter + gain). */
+    engOsc2 = actx.createOscillator(); engOsc2.type = 'sawtooth'; engOsc2.detune.value = 8;
     engFilter = actx.createBiquadFilter(); engFilter.type = 'lowpass'; engFilter.frequency.value = 420;
     engGain = actx.createGain(); engGain.gain.value = 0.0;
-    engOsc.connect(engFilter); engFilter.connect(engGain); engGain.connect(actx.destination);
-    engOsc.frequency.value = 55; engOsc.start();
+    engOsc.connect(engFilter); engOsc2.connect(engFilter);
+    engFilter.connect(engGain); engGain.connect(actx.destination);
+    engOsc.frequency.value = 55; engOsc2.frequency.value = 55;
+    engOsc.start(); engOsc2.start();
   } catch (e) { actx = null; }
 }
 function updateAudio() {
   if (!actx || !engGain) return;
-  const sp = Math.abs(player.speed) / (SET.topSpeed / 3.6);
+  const sp = Math.abs(player.speed) / (effTopSpeed() / 3.6); /* N6: vehicle top speed */
   const on = SET.sound && running;
   engGain.gain.value = on ? 0.02 + sp * 0.07 : 0;
   engOsc.frequency.value = 48 + sp * 95;
+  if (engOsc2) engOsc2.frequency.value = 48 + sp * 95;
   engFilter.frequency.value = 300 + sp * 900;
 }
 function blip(freq) {
@@ -2692,6 +3686,177 @@ function blip(freq) {
   g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
   o.start(t); o.stop(t + 0.32);
 }
+
+/* ------------------------------------------------------------------ SFX set (Task 6, 2026-12-16)
+   Full effects set, WebAudio synthesis ONLY — no audio files, so the repo
+   stays binary-free and there is nothing to license. Every sound goes
+   through SET.sfx (effects on/off, separate from the engine master
+   SET.sound and from music); per-sound volumes live in SFX_VOL below —
+   a plain gain table, no mixer UI. All sounds are short and quiet on
+   purpose; the timer beep is throttled to one per second and the siren
+   is a single loop, so nothing stacks into noise.
+   Headless testing CANNOT judge how these sound — the spy log (sfxLog,
+   exposed as __sfx.log under #dev) only proves each code path ran.
+   Ahmed judges the actual sound on a real device. */
+/* Per-sound peak gains (0..1). */
+const SFX_VOL = { click: 0.10, pickup: 0.16, board: 0.10, dropoff: 0.16, cash: 0.13,
+  thudCar: 0.24, thudPed: 0.15, cancel: 0.14, warn: 0.11, jingle: 0.16 };
+/* Dev spy: names of every SFX actually played, in order (see __sfx.log). */
+const sfxLog = [];
+/* One enveloped oscillator, optional pitch glide (f0 -> f1) and start delay
+   (at, seconds). Returns false when effects are off / no context, so
+   callers can log only sounds that really played. */
+function sfxTone(o) {
+  if (!SET.sfx || !actx) return false;
+  const dur = o.dur || 0.2, t0 = actx.currentTime + (o.at || 0);
+  const osc = actx.createOscillator(), g = actx.createGain();
+  osc.type = o.type || 'sine';
+  osc.frequency.setValueAtTime(Math.max(1, o.f0), t0);
+  if (o.f1 && o.f1 !== o.f0) osc.frequency.exponentialRampToValueAtTime(Math.max(1, o.f1), t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(o.vol || 0.15, t0 + (o.attack || 0.015));
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(g); g.connect(actx.destination);
+  osc.start(t0); osc.stop(t0 + dur + 0.05);
+  return true;
+}
+/* One enveloped burst of filtered noise (thuds, metallic tings). */
+let _noiseBuf = null;
+function sfxNoise(o) {
+  if (!SET.sfx || !actx) return false;
+  if (!_noiseBuf) {
+    _noiseBuf = actx.createBuffer(1, actx.sampleRate * 0.5, actx.sampleRate);
+    const d = _noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const dur = o.dur || 0.25, t0 = actx.currentTime + (o.at || 0);
+  const src = actx.createBufferSource(); src.buffer = _noiseBuf; src.loop = true;
+  const f = actx.createBiquadFilter();
+  f.type = o.ftype || 'lowpass'; f.frequency.value = o.freq || 400; f.Q.value = o.q || 0.8;
+  const g = actx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(o.vol || 0.2, t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(f); f.connect(g); g.connect(actx.destination);
+  src.start(t0); src.stop(t0 + dur + 0.05);
+  return true;
+}
+/* UI click: one short square blip, 1250 Hz. Wired below to every <button>. */
+function sfxClick() {
+  ensureAudio();
+  if (sfxTone({ type: 'square', f0: 1250, dur: 0.05, vol: SFX_VOL.click })) sfxLog.push('click');
+}
+/* Pickup chime: two rising sine notes (660 -> 880), bright and short. */
+function sfxPickup() {
+  ensureAudio();
+  let ok = sfxTone({ f0: 660, dur: 0.14, vol: SFX_VOL.pickup });
+  ok = sfxTone({ f0: 880, at: 0.11, dur: 0.22, vol: SFX_VOL.pickup }) || ok;
+  if (ok) sfxLog.push('pickup');
+}
+/* Boarding: a soft little upward hop (triangle 280 -> 480 Hz) as the
+   passenger steps in, delayed 0.3 s so it lands mid-walk, not on the chime. */
+function sfxBoard() {
+  ensureAudio();
+  if (sfxTone({ type: 'triangle', f0: 280, f1: 480, at: 0.3, dur: 0.18, vol: SFX_VOL.board })) sfxLog.push('board');
+}
+/* Dropoff success: three-note major chime (523 / 659 / 784). */
+function sfxDropoff() {
+  ensureAudio();
+  let ok = sfxTone({ f0: 523, dur: 0.25, vol: SFX_VOL.dropoff });
+  ok = sfxTone({ f0: 659, at: 0.09, dur: 0.25, vol: SFX_VOL.dropoff }) || ok;
+  ok = sfxTone({ f0: 784, at: 0.18, dur: 0.3, vol: SFX_VOL.dropoff }) || ok;
+  if (ok) sfxLog.push('dropoff');
+}
+/* Cha-ching: two high metallic triangle notes (1568 / 2093) + a tiny
+   high-frequency ting, staggered just after the dropoff chime. */
+function sfxCash() {
+  ensureAudio();
+  let ok = sfxTone({ type: 'triangle', f0: 1568, at: 0.18, dur: 0.12, vol: SFX_VOL.cash });
+  ok = sfxTone({ type: 'triangle', f0: 2093, at: 0.25, dur: 0.3, vol: SFX_VOL.cash }) || ok;
+  ok = sfxNoise({ ftype: 'highpass', freq: 5000, at: 0.18, dur: 0.08, vol: 0.05 }) || ok;
+  if (ok) sfxLog.push('cash');
+}
+/* Car collision: low thump — filtered noise burst + a 75 -> 45 Hz sine.
+   Deliberately heavier than the ped bump below. */
+function sfxThudCar() {
+  ensureAudio();
+  let ok = sfxNoise({ dur: 0.28, vol: SFX_VOL.thudCar, freq: 320 });
+  ok = sfxTone({ f0: 75, f1: 45, dur: 0.25, vol: 0.28 }) || ok;
+  if (ok) sfxLog.push('thud-car');
+}
+/* Ped collision: softer and higher — a short 220 -> 110 Hz "boop" plus a
+   quiet noise tap. No low thump, so it never reads as a car hit. */
+function sfxThudPed() {
+  ensureAudio();
+  let ok = sfxTone({ f0: 220, f1: 110, dur: 0.16, vol: SFX_VOL.thudPed });
+  ok = sfxNoise({ dur: 0.12, vol: 0.08, freq: 900 }) || ok;
+  if (ok) sfxLog.push('thud-ped');
+}
+/* Passenger cancel / fare timeout: two descending triangle notes (392 -> 311),
+   a flat little "aww" instead of an alarm. */
+function sfxCancel() {
+  ensureAudio();
+  let ok = sfxTone({ type: 'triangle', f0: 392, dur: 0.18, vol: SFX_VOL.cancel });
+  ok = sfxTone({ type: 'triangle', f0: 311, at: 0.16, dur: 0.3, vol: SFX_VOL.cancel }) || ok;
+  if (ok) sfxLog.push('cancel');
+}
+/* Timer warning: one short 988 Hz beep. The call site (updateFare)
+   throttles it to one per whole second in the last 10 s. */
+function sfxWarn() {
+  ensureAudio();
+  if (sfxTone({ type: 'triangle', f0: 988, dur: 0.1, vol: SFX_VOL.warn })) sfxLog.push('warn');
+}
+/* Shift / run-end jingle: four ascending sine notes (523 / 659 / 784 / 1047). */
+function sfxJingle() {
+  ensureAudio();
+  let ok = sfxTone({ f0: 523, dur: 0.3, vol: SFX_VOL.jingle });
+  ok = sfxTone({ f0: 659, at: 0.11, dur: 0.3, vol: SFX_VOL.jingle }) || ok;
+  ok = sfxTone({ f0: 784, at: 0.22, dur: 0.3, vol: SFX_VOL.jingle }) || ok;
+  ok = sfxTone({ f0: 1047, at: 0.33, dur: 0.5, vol: SFX_VOL.jingle }) || ok;
+  if (ok) sfxLog.push('jingle');
+}
+/* Police siren (chase mode): ONE looping two-tone siren — a triangle osc
+   at ~850 Hz whose pitch is swung ±180 Hz by a slow 0.55 Hz LFO, quiet
+   (0.045). syncSiren() in the frame loop starts it when a chase is live
+   and stops it the moment the chase ends, pauses, or effects go off. */
+let sirenNodes = null;
+function sirenStart() {
+  if (sirenNodes || !SET.sfx || !actx) return;
+  const osc = actx.createOscillator(); osc.type = 'triangle'; osc.frequency.value = 850;
+  const lfo = actx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 0.55;
+  const lfoGain = actx.createGain(); lfoGain.gain.value = 180;
+  const g = actx.createGain(); g.gain.value = 0.0001;
+  lfo.connect(lfoGain); lfoGain.connect(osc.frequency);
+  osc.connect(g); g.connect(actx.destination);
+  osc.start(); lfo.start();
+  g.gain.exponentialRampToValueAtTime(0.045, actx.currentTime + 0.4);
+  sirenNodes = { osc, lfo, g };
+  sfxLog.push('siren-start');
+}
+function sirenStop() {
+  if (!sirenNodes) return;
+  const n = sirenNodes; sirenNodes = null;
+  try {
+    const t = actx.currentTime;
+    n.g.gain.cancelScheduledValues(t);
+    n.g.gain.setValueAtTime(n.g.gain.value, t);
+    n.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+    n.osc.stop(t + 0.3); n.lfo.stop(t + 0.3);
+  } catch (e) { try { n.osc.stop(); n.lfo.stop(); } catch (e2) {} }
+  sfxLog.push('siren-stop');
+}
+function syncSiren() {
+  const want = SET.mode === 'chase' && game.state === 'chase' && running && !paused && SET.sfx && !!actx;
+  if (want && !sirenNodes) sirenStart();
+  else if (!want && sirenNodes) sirenStop();
+}
+/* Every UI button gets the click sound (except the horn button — it
+   already plays the horn on pointerdown). Delegated, so new buttons
+   (garage, tour, settings) are covered without touching their handlers. */
+document.addEventListener('click', (e) => {
+  const t = e.target;
+  if (t && t.closest && t.closest('button') && !t.closest('#horn')) sfxClick();
+});
 /* Horn scares nearby pedestrians off the road (Phase 2): they step further
    sideways and hurry for a moment, then drift back. Runs even with sound off. */
 function scarePeds() {
@@ -2710,14 +3875,16 @@ function horn() {
      with effects off, since it's gameplay, not sound. */
   if (!SET.sfx || !actx) return;
   const t = actx.currentTime;
-  for (const f of [392, 494]) {
+  /* Task 6 — fuller chord: 392 + 494 + 587 (G4+B4+D5), slightly longer. */
+  for (const f of [392, 494, 587]) {
     const o = actx.createOscillator(), g = actx.createGain();
     o.type = 'square'; o.frequency.value = f;
     g.gain.value = 0.0001; o.connect(g); g.connect(actx.destination);
-    g.gain.exponentialRampToValueAtTime(0.09, t + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
-    o.start(t); o.stop(t + 0.45);
+    g.gain.exponentialRampToValueAtTime(0.08, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    o.start(t); o.stop(t + 0.53);
   }
+  sfxLog.push('horn');
 }
 $('horn').addEventListener('pointerdown', (e) => { e.preventDefault(); horn(); });
 
@@ -2836,6 +4003,8 @@ function distantHorn() {
 /* ------------------------------------------------------------------ flow */
 let running = false, paused = false, lastT = performance.now(), fpsN = 0, fpsT = 0, fps = 0;
 function startGame() {
+  /* N6: drop any fare timer parked by the previous run (see fareTimer). */
+  if (fareTimer) { clearTimeout(fareTimer); fareTimer = null; }
   $('start').classList.add('hidden');
   $('paused').classList.add('hidden');
   $('over').classList.add('hidden');
@@ -2856,6 +4025,7 @@ function startGame() {
    set their own state — no fares, no timer, no shift end in those modes. */
 function startRun() {
   markPickup.visible = false; markDest.visible = false; hidePassenger();
+  game.waiting = []; hideWaitingMarkers();
   if (SET.mode === 'free') {
     game.state = 'free'; game.tx = player.x; game.tz = player.z;
     toast('طيران حر — سوق براحتك', '');
@@ -2864,6 +4034,15 @@ function startRun() {
     resetPolice();
     toast('المرور وراك! اهرب ' + CHASE_SURVIVE + ' ث', 'bad');
     blip(180);
+  } else if (SET.mode === 'tour') {
+    /* N1 — landmark tour: no timer, no fares, no passengers. Visit the 13
+       modelled landmarks in nearest-first order; each stop is checked off
+       when you drive up to it (updateFare). */
+    tour = { order: tourOrder(), idx: 0 };
+    game.state = 'tour'; game.timeLeft = 0; game.limit = 0;
+    game.destName = ''; game.mood = null; game.fareHits = 0;
+    setTourTarget();
+    toast('جولة المعالم — أول محطة: ' + (tour.order[0] ? tour.order[0].name : ''), '');
   } else {
     newFare();
   }
@@ -2901,6 +4080,9 @@ function frame(now) {
       if (ambHornT <= 0) { ambHornT = 18 + Math.random() * 22; distantHorn(); }
     }
   }
+  /* Task 6 — police siren follows the chase (starts/stops here, so it
+     also stops on pause, run end, restart and effects-off). */
+  syncSiren();
   updateCamera(dt);
   updateHUD(dt);
   ensureRoute(now);
@@ -2920,6 +4102,11 @@ requestAnimationFrame(frame);
 if (location.hash.indexOf('dev') >= 0) {
   window.__game = game;
   window.__player = player;
+  window.__waiting = () => game.waiting;
+  window.__nearestWaiting = nearestWaiting;
+  window.__tour = () => tour;
+  window.__tourStops = TOUR_STOPS;
+  window.__compass = () => ({ heading: headingDeg(), nearest: nearestLandmarks(3) });
   window.__keys = keys;
   window.__camera = camera;
   window.__scene = scene;
@@ -2930,7 +4117,29 @@ if (location.hash.indexOf('dev') >= 0) {
   window.__nearestRoad = nearestRoad;
   window.__tuktuk = tuktuk;
   window.__passenger = passenger;
+  /* N6 — wallet/garage hooks (test only; no cheat is shipped in the UI).
+     Named __profile on purpose: __player is already the position object. */
+  window.__profile = PLAYER;
+  window.__savePlayer = savePlayer;
+  window.__vehicle = () => vehicle;
+  window.__vehDef = vehDef;
+  window.__applyVehicle = applyVehicle;
+  window.__buyVehicle = buyVehicle;
+  window.__buyPaint = buyPaint;
+  window.__paintGarage = paintGarage;
+  window.__effTopSpeed = effTopSpeed;
+  window.__effSteering = effSteering;
   window.__passAnim = () => passAnim;
+  /* Task 6 — SFX hooks (test only): every sound function + the spy log
+     (__sfx.log) and the siren state (__sfx.sirenOn). */
+  window.__sfx = {
+    click: sfxClick, pickup: sfxPickup, board: sfxBoard, dropoff: sfxDropoff,
+    cash: sfxCash, thudCar: sfxThudCar, thudPed: sfxThudPed, cancel: sfxCancel,
+    warn: sfxWarn, jingle: sfxJingle, horn: horn,
+    sirenStart: sirenStart, sirenStop: sirenStop, sirenOn: () => !!sirenNodes,
+    log: sfxLog, clearLog: () => { sfxLog.length = 0; }
+  };
+  window.__sirenOn = () => !!sirenNodes;
   window.__lights = { brake: matBrake, indL: matIndL, indR: matIndR };
   window.__police = police;
   window.__parked = parked;
@@ -2943,6 +4152,7 @@ if (location.hash.indexOf('dev') >= 0) {
   window.__hiddenFromPlayer = hiddenFromPlayer;
   window.__headMeshes = headMeshes;
   window.__p4 = { bumps: bumpN, kiosks: kioskN, cableVerts: cablePts.length / 3, zoneAt, kioskSpots };
+  window.__bld = { placed: () => placed.length, obbs: () => obbs.length, obbList: obbs, footprints: () => (typeof FOOTPRINTS !== 'undefined' ? FOOTPRINTS.length : 0), fpPlaced: () => fpPlaced, wings: () => wingN, setbacks: () => setbackN };
 }
 
 /* ------------------------------------------------------------------ route + minimap */
@@ -3256,6 +4466,90 @@ function sizeMinimap() {
   mmCanvas.height = Math.round(mmSize * mmDpr);
 }
 let mmTick = 0;
+/* N1 — minimap landmark icons (Task 5a): one icon per DESTINATIONS entry,
+   drawn in the rotated world transform so it sits on the right street.
+   Colour + shape by category; size s is in world units (≈7 px on screen). */
+const LM_COLOR = {
+  mosque: '#9fb8ff', mall: '#ff9f68', train_station: '#ffd479', bus_station: '#e0aaff',
+  stadium: '#7ee0a8', clock_tower: '#ff8f80', square: '#e8e8e8', restaurant: '#ff7a6b',
+  supermarket: '#6bc5ff', dairy: '#fff3b0', workspace: '#b8b0ff', club: '#8fe6c0'
+};
+function lmIcon(c, cat, x, z, s) {
+  const col = LM_COLOR[cat] || '#ffffff';
+  const h = s / 2, lw = Math.max(s / 6, 0.4);
+  c.save();
+  c.translate(x, z);
+  c.fillStyle = col; c.strokeStyle = col; c.lineWidth = lw;
+  c.lineJoin = 'round';
+  if (cat === 'mosque') {
+    /* dome + minaret */
+    c.beginPath(); c.arc(0, h * 0.15, h * 0.55, Math.PI, 0); c.fill();
+    c.fillRect(-h * 0.55, h * 0.1, h * 1.1, h * 0.55);
+    c.fillRect(h * 0.62, -h * 0.95, h * 0.18, h * 1.6);
+  } else if (cat === 'mall') {
+    c.fillRect(-h * 0.7, -h * 0.7, h * 1.4, h * 1.4);
+    c.strokeStyle = 'rgba(0,0,0,.6)';
+    c.beginPath(); c.moveTo(-h * 0.7, -h * 0.1); c.lineTo(h * 0.7, -h * 0.1);
+    c.moveTo(-h * 0.7, h * 0.35); c.lineTo(h * 0.7, h * 0.35); c.stroke();
+  } else if (cat === 'train_station') {
+    /* rails + ties */
+    c.beginPath(); c.moveTo(-h * 0.8, -h * 0.35); c.lineTo(h * 0.8, -h * 0.35);
+    c.moveTo(-h * 0.8, h * 0.35); c.lineTo(h * 0.8, h * 0.35); c.stroke();
+    c.beginPath();
+    for (const tx of [-0.55, 0, 0.55]) { c.moveTo(tx * h, -h * 0.35); c.lineTo(tx * h, h * 0.35); }
+    c.stroke();
+  } else if (cat === 'bus_station') {
+    c.fillRect(-h * 0.8, -h * 0.45, h * 1.6, h * 0.9);
+    c.fillStyle = 'rgba(0,0,0,.55)';
+    c.fillRect(-h * 0.5, -h * 0.2, h * 0.35, h * 0.4);
+    c.fillRect(h * 0.15, -h * 0.2, h * 0.35, h * 0.4);
+  } else if (cat === 'stadium') {
+    c.beginPath(); c.ellipse(0, 0, h * 0.85, h * 0.55, 0, 0, TAU); c.stroke();
+    c.beginPath(); c.ellipse(0, 0, h * 0.45, h * 0.25, 0, 0, TAU); c.fill();
+  } else if (cat === 'clock_tower') {
+    c.fillRect(-h * 0.25, -h, h * 0.5, h * 1.7);
+    c.beginPath(); c.arc(0, -h * 0.55, h * 0.38, 0, TAU);
+    c.fillStyle = '#fff'; c.fill();
+    c.beginPath(); c.arc(0, -h * 0.55, h * 0.1, 0, TAU); c.fillStyle = col; c.fill();
+  } else if (cat === 'square') {
+    c.beginPath(); c.moveTo(0, -h * 0.8); c.lineTo(h * 0.8, 0); c.lineTo(0, h * 0.8); c.lineTo(-h * 0.8, 0); c.closePath(); c.fill();
+  } else if (cat === 'restaurant') {
+    /* plate + fork prongs */
+    c.beginPath(); c.arc(0, h * 0.15, h * 0.6, 0, TAU); c.stroke();
+    c.beginPath(); c.arc(0, h * 0.15, h * 0.18, 0, TAU); c.fill();
+    c.beginPath();
+    for (const fx of [-0.45, 0, 0.45]) { c.moveTo(fx * h, -h * 0.9); c.lineTo(fx * h, -h * 0.45); }
+    c.stroke();
+  } else if (cat === 'supermarket') {
+    /* basket */
+    c.beginPath(); c.moveTo(-h * 0.6, -h * 0.2); c.lineTo(h * 0.6, -h * 0.2);
+    c.lineTo(h * 0.4, h * 0.7); c.lineTo(-h * 0.4, h * 0.7); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(-h * 0.6, -h * 0.2); c.lineTo(-h * 0.8, -h * 0.7);
+    c.moveTo(h * 0.6, -h * 0.2); c.lineTo(h * 0.8, -h * 0.7); c.stroke();
+  } else if (cat === 'dairy') {
+    /* milk bottle */
+    c.fillRect(-h * 0.3, -h * 0.3, h * 0.6, h * 1.0);
+    c.fillRect(-h * 0.18, -h * 0.85, h * 0.36, h * 0.6);
+  } else if (cat === 'workspace') {
+    /* house: square + roof */
+    c.fillRect(-h * 0.6, -h * 0.1, h * 1.2, h * 0.8);
+    c.beginPath(); c.moveTo(-h * 0.85, -h * 0.1); c.lineTo(0, -h * 0.85); c.lineTo(h * 0.85, -h * 0.1); c.closePath(); c.fill();
+  } else if (cat === 'club') {
+    /* 5-point star */
+    c.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? h * 0.85 : h * 0.38;
+      const a = -Math.PI / 2 + i * Math.PI / 5;
+      const px = Math.cos(a) * r, py = Math.sin(a) * r;
+      if (i === 0) c.moveTo(px, py); else c.lineTo(px, py);
+    }
+    c.closePath(); c.fill();
+  } else {
+    c.beginPath(); c.arc(0, 0, h * 0.6, 0, TAU); c.fill();
+  }
+  c.restore();
+}
+
 function drawMinimap(now) {
   if (!mmSize) return;
   const half = mmSize / 2;
@@ -3302,15 +4596,48 @@ function drawMinimap(now) {
   const col = isPick ? '#7ee0a8' : '#ffd479';
   const pulse = 6.5 + Math.sin(t * 3.4) * 2.2;
   if (game.state === 'pickup' || game.state === 'dropoff') {
-    mctx.beginPath();
-    mctx.arc(game.tx, game.tz, pulse / K, 0, TAU);
-    mctx.strokeStyle = col;
-    mctx.lineWidth = 2 / K;
-    mctx.stroke();
-    mctx.beginPath();
-    mctx.arc(game.tx, game.tz, 4.4 / K, 0, TAU);
-    mctx.fillStyle = col;
-    mctx.fill();
+    /* Multi-passenger: every waiting passenger gets a green dot; the nearest
+       gets the pulsing ring. In dropoff the yellow destination dot/ring is
+       drawn on top of the same block. */
+    for (const w of game.waiting) {
+      mctx.beginPath();
+      mctx.arc(w.x, w.z, 4.4 / K, 0, TAU);
+      mctx.fillStyle = '#7ee0a8';
+      mctx.fill();
+    }
+    const nW = isPick ? nearestWaiting() : null;
+    const ringX = isPick ? (nW ? nW.w.x : null) : game.tx;
+    const ringZ = isPick ? (nW ? nW.w.z : null) : game.tz;
+    if (ringX !== null) {
+      mctx.beginPath();
+      mctx.arc(ringX, ringZ, pulse / K, 0, TAU);
+      mctx.strokeStyle = col;
+      mctx.lineWidth = 2 / K;
+      mctx.stroke();
+      if (!isPick) {
+        mctx.beginPath();
+        mctx.arc(game.tx, game.tz, 4.4 / K, 0, TAU);
+        mctx.fillStyle = col;
+        mctx.fill();
+      }
+    }
+  }
+  /* N1 — landmark icons on the minimap: every DESTINATIONS entry in range
+     gets its category icon; the current tour stop gets the pulsing ring. */
+  if (typeof DESTINATIONS !== 'undefined') {
+    const s = 7 / K;
+    for (const d of DESTINATIONS) {
+      if (Math.abs(d.x - player.x) > lim || Math.abs(d.z - player.z) > lim) continue;
+      lmIcon(mctx, d.category, d.x, d.z, s);
+    }
+    if (game.state === 'tour' && tour && tour.order[tour.idx]) {
+      const st = tour.order[tour.idx];
+      mctx.beginPath();
+      mctx.arc(st.x, st.z, pulse / K, 0, TAU);
+      mctx.strokeStyle = '#ffd479';
+      mctx.lineWidth = 2 / K;
+      mctx.stroke();
+    }
   }
   mctx.restore();
   mctx.save();
@@ -3342,6 +4669,52 @@ function drawMinimap(now) {
       mctx.moveTo(0, -5); mctx.lineTo(4.5, 4); mctx.lineTo(-4.5, 4);
       mctx.closePath();
       mctx.fillStyle = col;
+      mctx.fill();
+      mctx.restore();
+    }
+  }
+  /* Multi-passenger: edge arrows for waiting passengers off the map
+     (pickup state only — in dropoff the route-end arrow points at the
+     destination and the waiting dots stay visible inside the map). */
+  if (game.state === 'pickup') {
+    const ca = Math.cos(player.ang), sa = Math.sin(player.ang);
+    for (const w of game.waiting) {
+      const dx = w.x - player.x, dz = w.z - player.z;
+      const rx = dx * ca - dz * sa;
+      const rz = dx * sa + dz * ca;
+      if (Math.hypot(rx, rz) > range * 0.92) {
+        const a = Math.atan2(rx, -rz);
+        mctx.save();
+        mctx.translate(half + Math.sin(a) * (half - 9), half - Math.cos(a) * (half - 9));
+        mctx.rotate(a);
+        mctx.beginPath();
+        mctx.moveTo(0, -5); mctx.lineTo(4.5, 4); mctx.lineTo(-4.5, 4);
+        mctx.closePath();
+        mctx.fillStyle = '#7ee0a8';
+        mctx.fill();
+        mctx.restore();
+      }
+    }
+  }
+  /* N1 — edge arrows for the 3 nearest landmarks when they are off the map
+     (same mechanism as the passenger arrows, smaller and in the landmark's
+     category colour, so the player can always see where the nearest
+     landmarks are). */
+  if (typeof DESTINATIONS !== 'undefined') {
+    const ca = Math.cos(player.ang), sa = Math.sin(player.ang);
+    for (const n of nearestLandmarks(3)) {
+      const dx = n.x - player.x, dz = n.z - player.z;
+      const rx = dx * ca - dz * sa;
+      const rz = dx * sa + dz * ca;
+      if (Math.hypot(rx, rz) <= range * 0.92) continue;
+      const a = Math.atan2(rx, -rz);
+      mctx.save();
+      mctx.translate(half + Math.sin(a) * (half - 14), half - Math.cos(a) * (half - 14));
+      mctx.rotate(a);
+      mctx.beginPath();
+      mctx.moveTo(0, -4); mctx.lineTo(3.6, 3.2); mctx.lineTo(-3.6, 3.2);
+      mctx.closePath();
+      mctx.fillStyle = LM_COLOR[n.category] || '#ffffff';
       mctx.fill();
       mctx.restore();
     }

@@ -23,6 +23,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .chip .lbl{font-size:11px;font-weight:700;opacity:.62;letter-spacing:.3px}
 .chip .unit{font-size:12px;opacity:.7}
 .chip.money{color:#ffd479}
+.chip.wallet{color:#a8c8ff}
 .chip.fares{color:#8fe6c0}
 
 #taskbar{
@@ -43,6 +44,20 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #timerfill{height:100%;width:100%;border-radius:99px;background:#7ee0a8;transition:background .3s}
 #timerfill.warn{background:#ffd479}
 #timerfill.bad{background:#ff7a6b}
+
+/* ---------- compass (N1) ---------- */
+#compass{
+  align-self:center;width:min(360px,88vw);
+  background:rgba(18,14,24,.72);border:1px solid rgba(255,255,255,.13);
+  border-radius:14px;padding:3px 8px 5px;text-align:center;
+  box-shadow:0 4px 14px rgba(0,0,0,.3);
+}
+#compass-strip{position:relative;width:100%;height:32px;display:block}
+#compass-near{
+  font-size:11.5px;font-weight:700;color:#ffe9b0;line-height:1.5;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+#compass-near span b{color:#ffd479}
 
 /* ---------- buttons ---------- */
 .round-btn{
@@ -139,6 +154,54 @@ h2{font-size:24px;font-weight:900;margin-bottom:10px}
 .best{margin-top:12px;font-size:13px;opacity:.66}
 .score{font-size:44px;font-weight:900;color:#ffd479;line-height:1.2}
 
+/* ---------- profile row (N6) ---------- */
+.profile-row{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;
+  margin-top:14px;padding:10px 12px;border:1px solid rgba(255,255,255,.14);
+  border-radius:16px;background:rgba(255,255,255,.05);font-size:13px;font-weight:700;
+}
+.prof-ava{font-size:16px}
+#pname{
+  width:92px;padding:6px 8px;border-radius:10px;border:1px solid rgba(255,255,255,.2);
+  background:#241d30;color:#f5efe4;font-family:inherit;font-size:14px;font-weight:700;text-align:center;
+}
+.prof-wallet{color:#a8c8ff}
+.prof-wallet b{color:#ffd479}
+.prof-shifts{opacity:.75}
+
+/* ---------- garage (N6) ---------- */
+#garage{z-index:20}
+.garage-card{max-width:420px;max-height:86vh;overflow:auto;text-align:right}
+.garage-card h2{text-align:center}
+.garage-card h3{font-size:16px;font-weight:900;margin:14px 0 8px;color:#ffd479}
+.garage-wallet{font-size:15px;font-weight:900;text-align:center}
+.garage-wallet b{color:#ffd479}
+.g-sub{display:block;font-size:11px;font-weight:700;opacity:.55;margin-top:2px}
+.gmsg{min-height:20px;font-size:13px;font-weight:700;text-align:center;margin-top:8px;color:#8fe6c0}
+.gmsg.bad{color:#ff8f80}
+.glist{display:flex;flex-direction:column;gap:8px}
+/* paints are compact swatches in one row so the whole card fits without
+   scrolling to the close button */
+.glist.paints{display:grid;grid-template-columns:repeat(4,1fr)}
+.glist.paints .gitem{flex-direction:column;gap:6px;padding:10px 6px;text-align:center}
+.glist.paints .gitem .gname{font-size:13px}
+.glist.paints .gitem .gprice{margin-inline-start:0;font-size:12px}
+/* the close row sticks to the bottom of the card so it is always reachable
+   even when the card content is taller than the viewport */
+.garage-card .sbtns{position:sticky;bottom:0;margin:14px -22px -26px;padding:12px 22px 16px;
+  background:#1d1826;border-top:1px solid rgba(255,255,255,.08);border-radius:0 0 26px 26px}
+.gitem{
+  display:flex;align-items:center;gap:10px;width:100%;text-align:right;
+  padding:10px 12px;border-radius:14px;font-family:inherit;font-size:14px;font-weight:700;
+  background:rgba(255,255,255,.05);color:#fff;border:1px solid rgba(255,255,255,.16);
+}
+.gitem.on{border-color:#f0c04a;background:rgba(240,192,74,.12)}
+.gitem .swatch{width:26px;height:26px;border-radius:50%;border:2px solid rgba(255,255,255,.35);flex:none}
+.gitem .gname{white-space:nowrap}
+.gitem .gdesc{flex:1;font-size:12px;font-weight:700;opacity:.7;line-height:1.4}
+.gitem .gprice{margin-inline-start:auto;white-space:nowrap;color:#ffd479}
+.gitem.on .gprice{color:#8fe6c0}
+
 @media (min-width:820px){
   .pad.left{left:calc(50% - 330px)}
   .pad.right{right:calc(50% - 330px)}
@@ -175,7 +238,7 @@ h2{font-size:24px;font-weight:900;margin-bottom:10px}
 
 /* ---------- minimap ---------- */
 #minimap-wrap{
-  position:absolute;left:10px;top:calc(150px + env(safe-area-inset-top));
+  position:absolute;left:10px;top:calc(212px + env(safe-area-inset-top));
   z-index:6;pointer-events:auto;cursor:pointer;
   width:116px;height:116px;border-radius:50%;
   border:2px solid rgba(255,255,255,.22);

@@ -1,9 +1,11 @@
 // destinations.js — fare destinations for Toktok El Mahalla.
 // SEPARATE layer: place names live here, NOT in the street geometry.
 // Built by tools/build_destinations.py from verified repo sources only
-// (map-pins.md, landmarks-research.md, streets.js POIS). No Google Maps
-// data, no invented coordinates. Entries with verified:false have only
-// approximate (~) coordinates in the research files.
+// (map-pins.md, landmarks-research.md, streets.js POIS) plus Ahmed's
+// own coords (2026-12-16) and one Meta Places listing for ألبان مشعل
+// (see the builder docstring). No Google Maps data, no invented
+// coordinates. Entries with verified:false have only approximate (~)
+// coordinates in the research files.
 // Units: lat/lon as given; x/z in game metres (x east / z south,
 // origin lat 30.9724, lon 31.1683) — same projection as streets.js.
 // Format: DESTINATIONS = [{id, name, category, lat, lon, x, z, source, verified}].
@@ -127,6 +129,50 @@ const DESTINATIONS = [
     "x": 376.9,
     "z": -965.0,
     "source": "map-pins.md §2 (north end of Shoukry El-Qawatli, ~40 m NW of the junction with El Galaa)",
+    "verified": true
+  },
+  {
+    "id": "alban-mishaal",
+    "name": "ألبان مشعل",
+    "category": "dairy",
+    "lat": 30.9772,
+    "lon": 31.17158,
+    "x": 313.0,
+    "z": -530.6,
+    "source": "Meta Places listing \"البان مشعل\" (Shokry El Quowwatly St) — APPROXIMATE pin, roadside on شارع على الشيشينى off Qawatli; NOT in OSM/Nominatim; Ahmed to confirm exact spot",
+    "verified": false
+  },
+  {
+    "id": "didousia",
+    "name": "ديدوسيا",
+    "category": "workspace",
+    "lat": 30.97725,
+    "lon": 31.171606,
+    "x": 315.5,
+    "z": -536.1,
+    "source": "Same building as ألبان مشعل (workspace above the dairy, Adel El-Rifai St off Shoukry El-Qawatli) — coords = Alban pin shifted ~6 m to the building centre; Ahmed to confirm",
+    "verified": false
+  },
+  {
+    "id": "esnawy",
+    "name": "مطعم الاسناوي",
+    "category": "restaurant",
+    "lat": 30.975578,
+    "lon": 31.173449,
+    "x": 491.4,
+    "z": -351.3,
+    "source": "Ahmed's coords, 2026-12-16",
+    "verified": true
+  },
+  {
+    "id": "fathallah",
+    "name": "سوبر ماركت فتح الله",
+    "category": "supermarket",
+    "lat": 30.958246,
+    "lon": 31.168156,
+    "x": -13.7,
+    "z": 1564.6,
+    "source": "Ahmed's coords, 2026-12-16",
     "verified": true
   }
 ];

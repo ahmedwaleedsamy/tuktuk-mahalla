@@ -24,11 +24,16 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
 <div id="hud">
   <div class="hud-row">
     <div class="chip money"><span class="lbl">الفلوس</span><span id="money">0</span><span class="unit">ج</span></div>
+    <div class="chip wallet"><span class="lbl">المحفظة</span><span id="wallet">0</span><span class="unit">ج</span></div>
     <div class="chip fares"><span class="lbl">مشاوير</span><span id="fares">0</span></div>
   </div>
   <div id="taskbar">
     <div id="taskline">دور على الراكب</div>
     <div id="timerwrap"><div id="timerfill"></div></div>
+  </div>
+  <div id="compass">
+    <canvas id="compass-strip" width="560" height="64"></canvas>
+    <div id="compass-near"></div>
   </div>
   <div id="street"></div>
 </div>
@@ -62,7 +67,7 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
   <div class="card settings-card">
     <h2>إعدادات اللعبة</h2>
     <div class="srow"><span>الصعوبة</span><div class="diffbtns"><button type="button" data-diff="easy" class="ghost mini">سهل</button><button type="button" data-diff="normal" class="ghost mini">عادي</button><button type="button" data-diff="hard" class="ghost mini">صعب</button></div></div>
-    <div class="srow"><span>وضع اللعب</span><div class="diffbtns"><button type="button" data-mode="fare" class="ghost mini">مشاوير</button><button type="button" data-mode="free" class="ghost mini">طيران حر</button><button type="button" data-mode="chase" class="ghost mini">مطاردة</button><button type="button" data-mode="rush" class="ghost mini">زحمة</button></div></div>
+    <div class="srow"><span>وضع اللعب</span><div class="diffbtns"><button type="button" data-mode="fare" class="ghost mini">مشاوير</button><button type="button" data-mode="free" class="ghost mini">طيران حر</button><button type="button" data-mode="chase" class="ghost mini">مطاردة</button><button type="button" data-mode="rush" class="ghost mini">زحمة</button><button type="button" data-mode="tour" class="ghost mini">جولة المعالم</button></div></div>
     <div class="srow"><span>ارتفاع الكاميرا</span><input type="range" id="s-camHeight" min="1.4" max="6.5" step="0.1"><b class="sv"></b></div>
     <div class="srow"><span>بُعد الكاميرا</span><input type="range" id="s-camDist" min="3.5" max="14" step="0.5"><b class="sv"></b></div>
     <div class="srow"><span>زاوية الرؤية</span><input type="range" id="s-camFov" min="45" max="85" step="1"><b class="sv"></b></div>
@@ -110,11 +115,34 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
       <li><b>P</b> إيقاف مؤقت</li>
       <li><b>⚙ الإعدادات</b> الكاميرا والعربيات والوقت والصوت</li>
     </ul>
-    <div class="srow"><span>وضع اللعب</span><div class="diffbtns"><button type="button" data-mode="fare" class="ghost mini">مشاوير</button><button type="button" data-mode="free" class="ghost mini">طيران حر</button><button type="button" data-mode="chase" class="ghost mini">مطاردة</button><button type="button" data-mode="rush" class="ghost mini">زحمة</button></div></div>
+    <div class="srow"><span>وضع اللعب</span><div class="diffbtns"><button type="button" data-mode="fare" class="ghost mini">مشاوير</button><button type="button" data-mode="free" class="ghost mini">طيران حر</button><button type="button" data-mode="chase" class="ghost mini">مطاردة</button><button type="button" data-mode="rush" class="ghost mini">زحمة</button><button type="button" data-mode="tour" class="ghost mini">جولة المعالم</button></div></div>
     <button id="play" class="big">يلا بينا</button>
+    <div class="profile-row">
+      <span class="prof-ava" aria-hidden="true">👤</span>
+      <input id="pname" maxlength="20" value="أسطى" aria-label="اسم اللاعب">
+      <span class="prof-wallet">💰 <b id="pwallet">0</b> ج</span>
+      <span class="prof-shifts">شيفتات: <b id="pshifts">0</b></span>
+      <button id="garage-open" class="ghost mini" type="button">الجراج 🛠</button>
+    </div>
     <div class="best">أحسن مشوار: <span id="best">0</span> ج</div>
     <div class="credit">الموسيقى (CC BY 4.0): Desert City، Ibn Al-Noor، Return of the Mummy — Kevin MacLeod (incompetech.com) • Wandering Desert Caravan — BudgetPixel (budgetpixel.com)</div>
     <div class="credit">خريطة الشوارع من <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> © مساهمو OpenStreetMap</div>
+    <div class="credit">Start photo: youssef alam, CC BY 3.0, via Wikimedia Commons</div>
+  </div>
+</div>
+
+<div id="garage" class="overlay hidden">
+  <div class="card garage-card">
+    <h2>الجراج</h2>
+    <div class="garage-wallet">محفظتك: <b id="gwallet">0</b> ج <span class="g-sub">فلوس اللعبة بس — بتتكسب من الشيفتات</span></div>
+    <div id="gmsg" class="gmsg"></div>
+    <h3>لون التوكتوك</h3>
+    <div id="paint-list" class="glist paints"></div>
+    <h3>المركبات</h3>
+    <div id="vehicle-list" class="glist"></div>
+    <div class="sbtns">
+      <button id="garage-close" class="big">تمام</button>
+    </div>
   </div>
 </div>
 
@@ -123,6 +151,7 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
     <h2>وقفة صغيرة</h2>
     <button id="resume" class="big">كمّل</button>
     <button id="restart" class="ghost">من الأول</button>
+    <button id="garage-open-pause" class="ghost">الجراج 🛠</button>
     <button id="pause-settings" class="ghost">الإعدادات</button>
     <div class="credit">خريطة الشوارع من <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> © مساهمو OpenStreetMap</div>
   </div>
@@ -133,6 +162,7 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
     <h2 id="overtitle">خلص الوقت</h2>
     <p class="lead" id="overtext">الراكب زهق ونزل. جرّب تاني.</p>
     <div class="score"><span id="overmoney">0</span> ج</div>
+    <div class="best" id="overwalletrow">اتضافت للمحفظة: <span id="overbanked">0</span> ج — رصيدك: <span id="overwallet">0</span> ج</div>
     <div class="best"><span id="overlabel">مشاوير:</span> <span id="overfares">0</span></div>
     <div class="best" id="overbestrow">أحسن مشوار: <span id="overbest">0</span> ج</div>
     <div class="best" id="overtimerow">الوقت: <span id="overtime">0:00</span></div>
@@ -143,6 +173,7 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
 <script src="streets.js"></script>
 <script src="road-graph.js"></script>
 <script src="destinations.js"></script>
+<script src="footprints.js"></script>
 <script type="module" src="game3.js"></script>
 </body>
 </html>

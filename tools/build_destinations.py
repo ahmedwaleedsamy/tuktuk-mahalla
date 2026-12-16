@@ -7,6 +7,14 @@ comes from an already-verified source in the repo:
     El-Qawatli geometry, نادي بلدية المحلة pin.
   * landmarks-research.md (2026-12-15) — the 10 modelled landmarks.
   * streets.js POIS — the same two confirmed pins (New Station, El-Shami).
+  * Ahmed's own coordinates, given 2026-12-16 — مطعم الاسناوي and
+    سوبر ماركت فتح الله (verified:true).
+  * A Meta Places listing found by web search (2026-12-16) — ألبان مشعل
+    (30.9772, 31.17158, Shokry El Quowwatly St). NOT in OSM/Nominatim and
+    NOT confirmed by Ahmed, so verified:false and flagged in NOTES.md for
+    him to correct. ديدوسيا is the workspace in the SAME building (above
+    the dairy), so its coords are the Alban pin shifted to the building
+    centre — also verified:false, same flag.
 Coordinates are lat/lon from those files; x/z are projected with the same
 formula as the map: x=(lon-31.1683)*95430, z=(30.9724-lat)*110540.
 Entries marked verified:false have only approximate (~) coordinates in the
@@ -47,6 +55,22 @@ PINS = [
      'landmarks-research.md §12 (small halt on the Tanta–Mansoura line)', False),
     ('baladeya-club', 'نادي بلدية المحلة', 'club', 30.98113, 31.17225,
      'map-pins.md §2 (north end of Shoukry El-Qawatli, ~40 m NW of the junction with El Galaa)', True),
+    # Task 4 (2026-12-16) — four new destinations, all modelled in game3.js.
+    # ألبان مشعل / ديدوسيا share ONE building (dairy on the ground floor,
+    # workspace above it) on the roadside of شارع على الشيشينى, just off its
+    # junction with Shoukry El-Qawatli. Two entries at two nearby points so
+    # the fare-naming code (nearestDestination, strict <) can name either
+    # one depending on which side the dropoff lands: the dairy entry sits
+    # at the shop front (the Meta pin), the workspace entry at the building
+    # centre ~6 m behind it. Both verified:false — Ahmed to correct.
+    ('alban-mishaal', 'ألبان مشعل', 'dairy', 30.9772, 31.17158,
+     'Meta Places listing "البان مشعل" (Shokry El Quowwatly St) — APPROXIMATE pin, roadside on شارع على الشيشينى off Qawatli; NOT in OSM/Nominatim; Ahmed to confirm exact spot', False),
+    ('didousia', 'ديدوسيا', 'workspace', 30.977250, 31.171606,
+     'Same building as ألبان مشعل (workspace above the dairy, Adel El-Rifai St off Shoukry El-Qawatli) — coords = Alban pin shifted ~6 m to the building centre; Ahmed to confirm', False),
+    ('esnawy', 'مطعم الاسناوي', 'restaurant', 30.975578, 31.173449,
+     "Ahmed's coords, 2026-12-16", True),
+    ('fathallah', 'سوبر ماركت فتح الله', 'supermarket', 30.958246, 31.168156,
+     "Ahmed's coords, 2026-12-16", True),
 ]
 
 out = []
@@ -61,9 +85,11 @@ header = (
     '// destinations.js — fare destinations for Toktok El Mahalla.\n'
     '// SEPARATE layer: place names live here, NOT in the street geometry.\n'
     '// Built by tools/build_destinations.py from verified repo sources only\n'
-    '// (map-pins.md, landmarks-research.md, streets.js POIS). No Google Maps\n'
-    '// data, no invented coordinates. Entries with verified:false have only\n'
-    '// approximate (~) coordinates in the research files.\n'
+    '// (map-pins.md, landmarks-research.md, streets.js POIS) plus Ahmed\'s\n'
+    '// own coords (2026-12-16) and one Meta Places listing for ألبان مشعل\n'
+    '// (see the builder docstring). No Google Maps data, no invented\n'
+    '// coordinates. Entries with verified:false have only approximate (~)\n'
+    '// coordinates in the research files.\n'
     '// Units: lat/lon as given; x/z in game metres (x east / z south,\n'
     '// origin lat 30.9724, lon 31.1683) — same projection as streets.js.\n'
     '// Format: DESTINATIONS = [{id, name, category, lat, lon, x, z, source, verified}].\n'
