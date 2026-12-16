@@ -89,7 +89,11 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
     </div>
     <div class="srow"><span>ضباب خفيف</span><input type="checkbox" id="s-fog"></div>
     <div class="srow"><span>الصوت</span><input type="checkbox" id="s-sound"></div>
+    <div class="srow"><span>صوت الموتور</span><input type="range" id="s-engineVol" min="0" max="1" step="0.05"><b class="sv"></b></div>
     <div class="srow"><span>المؤثرات الصوتية (بوق وتنبيهات)</span><input type="checkbox" id="s-sfx"></div>
+    <div class="srow"><span>مستوى المؤثرات</span><input type="range" id="s-sfxVol" min="0" max="1" step="0.05"><b class="sv"></b></div>
+    <div class="srow"><span>مستوى الموسيقى</span><input type="range" id="s-musicVol" min="0" max="1" step="0.05"><b class="sv"></b></div>
+    <div class="srow"><span>الموسيقى شغالة</span><input type="checkbox" id="s-musicOn"></div>
     <div class="srow"><span>أقصى سرعة (كم/س)</span><input type="range" id="s-topSpeed" min="30" max="90" step="5"><b class="sv"></b></div>
     <div class="srow"><span>خفة الدركسيون</span><input type="range" id="s-steering" min="0.6" max="2" step="0.05"><b class="sv"></b></div>
     <div class="srow"><span>مساعد الطريق (بيلف لوحده)</span><input type="checkbox" id="s-assist"></div>
@@ -99,8 +103,6 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
     <div class="srow"><span>البلاي ليست</span><div class="diffbtns"><button type="button" id="s-plPrev" class="ghost mini">السابق</button><button type="button" id="s-plNext" class="ghost mini">التالي</button><button type="button" id="s-plShuffle" class="ghost mini">عشوائي</button></div></div>
     <div class="srow"><span>جودة الجرافيك</span><select id="s-quality"><option value="high">عالية</option><option value="low">خفيفة</option></select><span style="font-size:12px;color:#aaa">بتتطبق بعد إعادة التحميل</span></div>
     <div class="srow"><span>امسح التقدم</span><button id="s-resetprog" class="ghost mini">مسح أحسن مشوار</button></div>
-    <div class="srow"><span>مستوى الموسيقى</span><input type="range" id="s-musicVol" min="0" max="1" step="0.05"><b class="sv"></b></div>
-    <div class="srow"><span>الموسيقى شغالة</span><input type="checkbox" id="s-musicOn"></div>
     <div class="srow"><span>امسح التراك</span><button id="s-musicclear" class="ghost mini">مسح</button></div>
     <div class="sbtns">
       <button id="s-reset" class="ghost">رجّع الافتراضي</button>
@@ -130,6 +132,7 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
       <span class="prof-wallet">💰 <b id="pwallet">0</b> ج</span>
       <span class="prof-shifts">شيفتات: <b id="pshifts">0</b></span>
       <button id="garage-open" class="ghost mini" type="button">الجراج 🛠</button>
+      <button id="auth-open" class="ghost mini" type="button">دخول 👤</button>
     </div>
     <div class="best">أحسن مشوار: <span id="best">0</span> ج</div>
     <div class="credit">الموسيقى (CC BY 4.0): Desert City، Ibn Al-Noor، Return of the Mummy — Kevin MacLeod (incompetech.com) • Wandering Desert Caravan — BudgetPixel (budgetpixel.com)</div>
@@ -153,12 +156,40 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
   </div>
 </div>
 
+<div id="auth" class="overlay hidden">
+  <div class="card small auth-card">
+    <h2>حساب اللاعب</h2>
+    <div id="auth-status" class="auth-status"></div>
+    <div id="auth-signedout">
+      <button id="auth-google" class="big" type="button">دخول بجوجل</button>
+      <div class="auth-or">— أو بالإيميل —</div>
+      <input id="auth-email" type="email" placeholder="الإيميل" autocomplete="email" dir="ltr">
+      <input id="auth-pass" type="password" placeholder="كلمة السر" autocomplete="current-password" dir="ltr">
+      <div class="sbtns">
+        <button id="auth-signin" class="big" type="button">دخول</button>
+        <button id="auth-signup" class="ghost" type="button">إنشاء حساب</button>
+      </div>
+      <div id="auth-err" class="auth-err"></div>
+    </div>
+    <div id="auth-signedin" class="hidden">
+      <p class="lead" id="auth-who"></p>
+      <p class="auth-sync" id="auth-sync"></p>
+      <button id="auth-signout" class="ghost" type="button">تسجيل الخروج</button>
+    </div>
+    <p class="auth-note">تقدمك بيتحفظ على جهازك حتى من غير حساب. الحساب بيخلي المحفظة والجراج يتنقلوا بين أجهزتك.</p>
+    <div class="sbtns">
+      <button id="auth-close" class="big" type="button">تمام</button>
+    </div>
+  </div>
+</div>
+
 <div id="paused" class="overlay hidden">
   <div class="card small">
     <h2>وقفة صغيرة</h2>
     <button id="resume" class="big">كمّل</button>
     <button id="restart" class="ghost">من الأول</button>
     <button id="garage-open-pause" class="ghost">الجراج 🛠</button>
+    <button id="auth-open-pause" class="ghost">دخول / حساب</button>
     <button id="pause-settings" class="ghost">الإعدادات</button>
     <div class="credit">خريطة الشوارع من <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> © مساهمو OpenStreetMap</div>
   </div>

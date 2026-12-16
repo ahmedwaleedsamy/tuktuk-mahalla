@@ -8,10 +8,15 @@ const pick = (a) => a[(Math.random() * a.length) | 0];
 const TAU = Math.PI * 2;
 
 /* ------------------------------------------------------------------ settings */
+/* Phase 3 — style rebuild (Alex Taxi rules): closer/lower chase camera by
+   default (~3 m behind the rear bumper, ~2.5 m up, so buildings read big
+   and the road fills the frame like the reference). The settings sliders
+   are untouched — only the defaults changed. */
 const SET_DEFAULTS = {
-  camHeight: 4.2, camDist: 9.4, camFov: 71,
+  camHeight: 2.5, camDist: 4.2, camFov: 68,
   traffic: 10, pedCount: 20, peds: true,
   tod: 'dusk', sound: true, sfx: true, fog: false,
+  engineVol: 0.6, sfxVol: 1.0,
   topSpeed: 45, steering: 1.0, difficulty: 'easy', mode: 'fare',
   musicVol: 0.55, musicOn: true,
   quality: 'high', plTrack: 0, plShuffle: false,
@@ -39,8 +44,14 @@ SET.assist = !!SET.assist;
 SET.mmCollapsed = !!SET.mmCollapsed;
 /* Phase 6: effects toggle defaults ON for old saves (only an explicit
    false turns effects off); fog defaults off. */
+/* Sound Phase 1 (2026-12-17): engine + effects volume sliders, 0..1.
+   Old saves without them fall back to the defaults above. */
 SET.sfx = SET.sfx !== false;
 SET.fog = !!SET.fog;
+if (typeof SET.engineVol !== 'number' || !isFinite(SET.engineVol)) SET.engineVol = 0.6;
+if (typeof SET.sfxVol !== 'number' || !isFinite(SET.sfxVol)) SET.sfxVol = 1.0;
+SET.engineVol = clamp(SET.engineVol, 0, 1);
+SET.sfxVol = clamp(SET.sfxVol, 0, 1);
 
 /* ------------------------------------------------------------------ player profile + garage (N6) */
 /* Local player profile: virtual in-game money ONLY — no real payments, no
@@ -50,7 +61,10 @@ const PLAYER_KEY = 'tuktuk3.player.v1';
 const PLAYER_DEFAULTS = {
   name: 'أسطى', wallet: 0, shifts: 0,
   owned: ['tuk1'], activeVehicle: 'tuk1',
-  colors: ['yellow'], activeColor: 'yellow'
+  colors: ['yellow'], activeColor: 'yellow',
+  /* Phase 4 — last local change (ms epoch). Drives the cloud merge rule:
+     the newer side wins (see the Firebase section below). */
+  updatedAt: 0
 };
 let PLAYER = Object.assign({}, PLAYER_DEFAULTS);
 try {
@@ -66,9 +80,263 @@ if (!Array.isArray(PLAYER.owned) || PLAYER.owned.indexOf('tuk1') < 0) PLAYER.own
 if (PLAYER.owned.indexOf(PLAYER.activeVehicle) < 0) PLAYER.activeVehicle = 'tuk1';
 if (!Array.isArray(PLAYER.colors) || PLAYER.colors.indexOf('yellow') < 0) PLAYER.colors = ['yellow'];
 if (PLAYER.colors.indexOf(PLAYER.activeColor) < 0) PLAYER.activeColor = 'yellow';
+PLAYER.updatedAt = Math.max(0, Math.floor(Number(PLAYER.updatedAt)) || 0);
+/* Phase 4 — every profile change stamps updatedAt and schedules a cloud
+   push (debounced, best-effort, never blocking). The push itself is a
+   no-op unless a user is signed in AND Firebase is configured.
+   fbPinUpdatedAt lets a cloud pull pin the local stamp to the cloud's
+   time instead of stamping "now" (see cloudPull). */
+let fbPinUpdatedAt = 0;
 function savePlayer() {
+  PLAYER.updatedAt = fbPinUpdatedAt || Date.now();
   try { localStorage.setItem(PLAYER_KEY, JSON.stringify(PLAYER)); } catch (e) {}
+  scheduleCloudPush();
 }
+
+/* ------------------------------------------------------------------ Phase 4: login + cloud save (Firebase, Spark) */
+/* Firebase is OPTIONAL: the game is fully playable offline on the local
+   profile (tuktuk3.player.v1). While FIREBASE_CONFIG is null (the default
+   until Ahmed creates the project and hands over the keys), no Firebase
+   code is loaded at all and the auth UI shows a "not set up yet" state.
+   When a config is present, the SDK is loaded on demand (dynamic import,
+   guarded) and the local profile syncs to Firestore `players/<uid>`.
+   NEVER store passwords here: Firebase Auth handles them. No
+   service-account keys anywhere — the web apiKey is a public identifier;
+   security comes from the Firestore rules (NOTES.md, Phase 4). */
+let FIREBASE_CONFIG = null;
+/* Ahmed: paste the firebaseConfig object from the Firebase console here
+   (Project settings -> General -> Your apps -> Web) and the game connects
+   with no other code change. It looks like this:
+   FIREBASE_CONFIG = {
+     apiKey: "AIza…",
+     authDomain: "toktuk-mahalla.firebaseapp.com",
+     projectId: "toktuk-mahalla",
+     storageBucket: "toktuk-mahalla.firebasestorage.app",
+     messagingSenderId: "123456789012",
+     appId: "1:123456789012:web:abcdef…"
+   };
+   Setup steps (full text in NOTES.md, Phase 4): create project
+   "toktuk-mahalla", enable Google + Email/Password sign-in, authorise
+   domain ahmedwaleedsamy.github.io, create Firestore in eur3, publish
+   the players/{uid} own-document-only rules. */
+const FB_SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
+let fbApp = null, fbAuth = null, fbDb = null, fbUser = null, fbMods = null;
+/* off = no config · loading = SDK importing · ready = configured, signed
+   out · signedin · error = SDK/config failed (game keeps working local). */
+let fbStatus = 'off', fbStatusMsg = '', fbLastErr = '';
+let fbLastSync = null, fbPushCount = 0, fbPullCount = 0;
+let fbPushT = null, fbSuppressPush = false;
+
+/* MERGE RULE (also in NOTES.md): on login, pull players/<uid>.
+   - No cloud doc -> push the local profile up (first login keeps earnings).
+   - Cloud doc exists -> compare updatedAt (ms). Cloud wins if newer by
+     >2 s; local wins if newer by >2 s (push up); within 2 s keep local.
+     The 2 s tolerance absorbs device/server clock skew so a just-synced
+     profile does not flip-flop between devices. */
+function profileToCloud() {
+  return {
+    displayName: PLAYER.name,
+    wallet: PLAYER.wallet,
+    shiftsCompleted: PLAYER.shifts,
+    garage: { colors: PLAYER.colors.slice(), vehicles: PLAYER.owned.slice() },
+    activeVehicle: PLAYER.activeVehicle,
+    activeColor: PLAYER.activeColor
+  };
+}
+/* Apply a cloud doc onto the local profile, with the same guards as the
+   local-save validation above, so a bad cloud value can never break the game. */
+function applyCloudProfile(d) {
+  if (typeof d.displayName === 'string' && d.displayName.trim()) PLAYER.name = d.displayName.trim().slice(0, 20);
+  if (typeof d.wallet === 'number' && isFinite(d.wallet)) PLAYER.wallet = Math.max(0, Math.floor(d.wallet));
+  if (typeof d.shiftsCompleted === 'number' && isFinite(d.shiftsCompleted)) PLAYER.shifts = Math.max(0, Math.floor(d.shiftsCompleted));
+  const g = d.garage || {};
+  if (Array.isArray(g.vehicles) && g.vehicles.indexOf('tuk1') >= 0) PLAYER.owned = g.vehicles.filter((v) => VEHICLES[v]);
+  if (Array.isArray(g.colors) && g.colors.indexOf('yellow') >= 0) PLAYER.colors = g.colors.filter((c) => PAINTS.some((p) => p.id === c));
+  if (VEHICLES[d.activeVehicle] && PLAYER.owned.indexOf(d.activeVehicle) >= 0) PLAYER.activeVehicle = d.activeVehicle;
+  if (PAINTS.some((p) => p.id === d.activeColor) && PLAYER.colors.indexOf(d.activeColor) >= 0) PLAYER.activeColor = d.activeColor;
+}
+async function cloudInit() {
+  if (!FIREBASE_CONFIG || fbApp || fbStatus === 'loading') return false;
+  fbStatus = 'loading'; fbStatusMsg = ''; fbLastErr = '';
+  paintAuth();
+  try {
+    const appMod = await import(FB_SDK + 'firebase-app.js');
+    const authMod = await import(FB_SDK + 'firebase-auth.js');
+    const fsMod = await import(FB_SDK + 'firebase-firestore.js');
+    fbApp = appMod.initializeApp(FIREBASE_CONFIG);
+    fbAuth = authMod.getAuth(fbApp);
+    fbDb = fsMod.getFirestore(fbApp);
+    fbMods = { authMod, fsMod };
+    authMod.onAuthStateChanged(fbAuth, (u) => {
+      fbUser = u;
+      if (u) { fbStatus = 'signedin'; cloudPull(); }
+      else fbStatus = 'ready';
+      paintAuth();
+    });
+    fbStatus = 'ready';
+  } catch (e) {
+    /* SDK load / init failed (no network, bad config, blocked CDN):
+       stay local-only. The game never depends on this succeeding. */
+    fbStatus = 'error';
+    fbLastErr = String((e && e.message) || e);
+    fbApp = fbAuth = fbDb = fbMods = null;
+  }
+  paintAuth();
+  return !!fbApp;
+}
+async function cloudPull() {
+  if (!fbDb || !fbUser) return;
+  fbPullCount++;
+  try {
+    const ref = fbMods.fsMod.doc(fbDb, 'players', fbUser.uid);
+    const snap = await fbMods.fsMod.getDoc(ref);
+    if (!snap.exists()) {
+      await cloudPush();
+      fbStatusMsg = 'حساب جديد — تقدّمك المحلي اترفع للسحابة.';
+    } else {
+      const d = snap.data() || {};
+      const cloudMs = d.updatedAt && typeof d.updatedAt.toMillis === 'function'
+        ? d.updatedAt.toMillis()
+        : (typeof d.updatedAt === 'number' ? d.updatedAt : 0);
+      const localMs = PLAYER.updatedAt || 0;
+      if (cloudMs > localMs + 2000) {
+        fbSuppressPush = true;
+        fbPinUpdatedAt = cloudMs;
+        applyCloudProfile(d);
+        savePlayer(); /* local save only — push suppressed, stamp pinned to the cloud time */
+        applyVehicle(PLAYER.activeVehicle); /* re-apply vehicle/paint + repaint UI */
+        fbSuppressPush = false;
+        fbPinUpdatedAt = 0;
+        fbStatusMsg = 'تقدّمك من السحابة اتحمّل.';
+      } else if (localMs > cloudMs + 2000) {
+        await cloudPush();
+        fbStatusMsg = 'تقدّمك المحلي أحدث — اترفع للسحابة.';
+      } else {
+        fbStatusMsg = 'متزامن — مفيش حاجة أجدد.';
+      }
+    }
+    fbLastSync = Date.now();
+    fbLastErr = '';
+  } catch (e) {
+    fbLastErr = String((e && e.message) || e);
+  }
+  paintAuth();
+}
+/* Best-effort write of the local profile to players/<uid>. Never throws;
+   a failed push just leaves the local save (which is always the truth). */
+async function cloudPush() {
+  if (!fbDb || !fbUser) return false;
+  try {
+    const doc = profileToCloud();
+    doc.updatedAt = fbMods.fsMod.serverTimestamp();
+    await fbMods.fsMod.setDoc(fbMods.fsMod.doc(fbDb, 'players', fbUser.uid), doc, { merge: true });
+    fbPushCount++;
+    fbLastSync = Date.now();
+    fbLastErr = '';
+    paintAuth();
+    return true;
+  } catch (e) {
+    fbLastErr = String((e && e.message) || e);
+    paintAuth();
+    return false;
+  }
+}
+/* Debounced push after every profile change (shift end, garage purchase,
+   name change — all go through savePlayer). 1.5 s so a burst of saves
+   becomes one write; never blocks gameplay. */
+function scheduleCloudPush() {
+  if (!fbDb || !fbUser || fbSuppressPush) return;
+  if (fbPushT) clearTimeout(fbPushT);
+  fbPushT = setTimeout(() => { fbPushT = null; cloudPush(); }, 1500);
+}
+function authErrText(e) {
+  const code = (e && e.code) || '';
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') return 'الإيميل أو كلمة السر غلط.';
+  if (code === 'auth/user-not-found') return 'مفيش حساب بالإيميل ده — جرّب «إنشاء حساب».';
+  if (code === 'auth/email-already-in-use') return 'الإيميل ده متسجّل قبل كده — جرّب الدخول.';
+  if (code === 'auth/weak-password') return 'كلمة السر ضعيفة — 6 حروف على الأقل.';
+  if (code === 'auth/invalid-email') return 'الإيميل مش مظبوط.';
+  if (code === 'auth/popup-closed-by-user') return 'اتقفلت نافذة جوجل قبل ما تكمّل.';
+  if (code === 'auth/unauthorized-domain') return 'الدومين ده مش مصرّح له — لازم يتضاف في إعدادات Firebase.';
+  if (code === 'auth/network-request-failed') return 'مفيش اتصال — اتأكد من النت وجرّب تاني.';
+  return (e && e.message) || 'حصلت مشكلة في تسجيل الدخول.';
+}
+async function cloudSignInGoogle() {
+  if (!fbAuth) return;
+  fbLastErr = '';
+  try {
+    const provider = new fbMods.authMod.GoogleAuthProvider();
+    await fbMods.authMod.signInWithPopup(fbAuth, provider);
+  } catch (e) { fbLastErr = authErrText(e); paintAuth(); }
+}
+async function cloudSignInEmail(email, pass) {
+  if (!fbAuth) return;
+  fbLastErr = '';
+  try { await fbMods.authMod.signInWithEmailAndPassword(fbAuth, email, pass); }
+  catch (e) { fbLastErr = authErrText(e); paintAuth(); }
+}
+async function cloudSignUpEmail(email, pass) {
+  if (!fbAuth) return;
+  fbLastErr = '';
+  try {
+    const cred = await fbMods.authMod.createUserWithEmailAndPassword(fbAuth, email, pass);
+    /* New account: push the local profile up at once so the fresh cloud
+       doc starts from what the player already earned. */
+    if (cred && cred.user) await cloudPush();
+  } catch (e) { fbLastErr = authErrText(e); paintAuth(); }
+}
+async function cloudSignOut() {
+  if (!fbAuth) return;
+  try { await fbMods.authMod.signOut(fbAuth); }
+  catch (e) { fbLastErr = authErrText(e); }
+  paintAuth();
+}
+/* Auth UI state: signed-in name/email + sign-out, or the signed-out form.
+   With no config (or a failed SDK load) the form is disabled and the
+   status line says plainly that login is not set up yet. */
+function paintAuth() {
+  const openBtn = $('auth-open');
+  if (openBtn) openBtn.textContent = fbUser ? '👤 ' + (fbUser.displayName || fbUser.email || 'مسجّل') : 'دخول 👤';
+  const pauseBtn = $('auth-open-pause');
+  if (pauseBtn) pauseBtn.textContent = fbUser ? 'الحساب 👤' : 'دخول / حساب';
+  const configured = !!FIREBASE_CONFIG && fbStatus !== 'error';
+  const st = $('auth-status');
+  if (st) {
+    if (!FIREBASE_CONFIG) st.textContent = 'تسجيل الدخول لسه متجهزش — أحمد لسه معملش مشروع Firebase. تقدر تلعب عادي، والمحفظة والجراج بيتحفظوا على جهازك.';
+    else if (fbStatus === 'loading') st.textContent = 'بيجهّز تسجيل الدخول…';
+    else if (fbStatus === 'error') st.textContent = 'تعذّر تحميل تسجيل الدخول — اللعب المحلي شغال عادي. (' + (fbLastErr || 'اتصال؟') + ')';
+    else if (fbUser) st.textContent = fbStatusMsg || 'مسجّل دخول — تقدّمك بيتزامن مع السحابة.';
+    else st.textContent = 'دخولك بيحفظ محفظتك والجراج على السحابة وبيخليهم يتنقلوا بين أجهزتك.';
+  }
+  const so = $('auth-signedout'), si = $('auth-signedin');
+  if (so) so.classList.toggle('hidden', !!fbUser || !configured);
+  if (si) si.classList.toggle('hidden', !fbUser);
+  const who = $('auth-who');
+  if (who && fbUser) who.textContent = 'مسجّل دخول باسم: ' + (fbUser.displayName || PLAYER.name) + (fbUser.email ? ' — ' + fbUser.email : '');
+  const sync = $('auth-sync');
+  if (sync) sync.textContent = fbUser
+    ? 'آخر مزامنة: ' + (fbLastSync ? new Date(fbLastSync).toLocaleTimeString('ar-EG') : 'لسه') + (fbLastErr ? ' — آخر خطأ: ' + fbLastErr : '')
+    : '';
+  const err = $('auth-err');
+  if (err) err.textContent = (!fbUser && fbLastErr && configured) ? fbLastErr : '';
+  const dis = !configured;
+  ['auth-google', 'auth-signin', 'auth-signup'].forEach((id) => { const b = $(id); if (b) b.disabled = dis; });
+  const em = $('auth-email'), pw = $('auth-pass');
+  if (em) em.disabled = dis;
+  if (pw) pw.disabled = dis;
+}
+function openAuth() { paintAuth(); $('auth').classList.remove('hidden'); }
+$('auth-open').addEventListener('click', openAuth);
+$('auth-open-pause').addEventListener('click', openAuth);
+$('auth-close').addEventListener('click', () => $('auth').classList.add('hidden'));
+$('auth-google').addEventListener('click', () => { cloudSignInGoogle(); });
+$('auth-signin').addEventListener('click', () => { cloudSignInEmail($('auth-email').value.trim(), $('auth-pass').value); });
+$('auth-signup').addEventListener('click', () => { cloudSignUpEmail($('auth-email').value.trim(), $('auth-pass').value); });
+$('auth-signout').addEventListener('click', () => { cloudSignOut(); });
+/* Try to connect in the background (a no-op while FIREBASE_CONFIG is null;
+   restores a saved session when configured). Never blocks the game. */
+cloudInit();
+paintAuth();
 
 /* Garage catalogue. Prices are tuned to a shift paying ~60–90 ج (3 fares):
    a paint job after ~2–3 shifts, the second tuk-tuk after ~13 shifts, the
@@ -182,18 +450,69 @@ const texAsphalt = makeTex(128, 128, (g, w, h) => {
 });
 
 /* Sidewalk: reddish interlock pavers (authentic Egyptian street look) — a
-   strong contrast against the dark asphalt, readable even at dusk. */
+   strong contrast against the dark asphalt, readable even at dusk.
+   Phase 3: a real interlock pattern now (offset brick rows in two red-brown
+   tones with dark joints) instead of a flat speckle + 2x2 grid. */
 const texWalk = makeTex(128, 128, (g, w, h) => {
-  g.fillStyle = '#9c5f46'; g.fillRect(0, 0, w, h);
-  for (let i = 0; i < 1400; i++) {
+  g.fillStyle = '#96603f'; g.fillRect(0, 0, w, h);
+  const bw = w / 6, bh = h / 3;
+  for (let r = 0; r < 3; r++) {
+    for (let c = -1; c < 7; c++) {
+      const x = c * bw + (r % 2 ? bw / 2 : 0), y = r * bh;
+      g.fillStyle = (c + r) % 2 ? '#a86448' : '#9c6242';
+      g.fillRect(x + 1.5, y + 1.5, bw - 3, bh - 3);
+    }
+  }
+  g.strokeStyle = 'rgba(88,48,36,.75)'; g.lineWidth = 2;
+  for (let r = 0; r <= 3; r++) { g.beginPath(); g.moveTo(0, r * bh); g.lineTo(w, r * bh); g.stroke(); }
+  for (let r = 0; r < 3; r++) for (let c = 0; c <= 6; c++) {
+    const x = c * bw + (r % 2 ? bw / 2 : 0);
+    g.beginPath(); g.moveTo(x, r * bh); g.lineTo(x, (r + 1) * bh); g.stroke();
+  }
+  for (let i = 0; i < 900; i++) {
     const v = (Math.random() * 36) | 0;
-    g.fillStyle = 'rgba(' + (170 + v) + ',' + (110 + v) + ',' + (82 + v) + ',.5)';
+    g.fillStyle = 'rgba(' + (170 + v) + ',' + (110 + v) + ',' + (82 + v) + ',.4)';
     g.fillRect(Math.random() * w, Math.random() * h, 2, 2);
   }
-  g.strokeStyle = 'rgba(110,66,50,.6)'; g.lineWidth = 2;
-  g.strokeRect(0, 0, w, h);
-  g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.stroke();
-  g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
+});
+
+/* Phase 3 — kerb blocks: alternating black / yellow paint (the Alex
+   Corniche device). One texture repeat = 9 m of kerb (the kerb quads map
+   u = run/9), 6 blocks per repeat = 1.5 m blocks. No extra geometry. */
+const texKerb = makeTex(128, 16, (g, w, h) => {
+  for (let i = 0; i < 6; i++) {
+    g.fillStyle = i % 2 ? '#191920' : '#e8b820';
+    g.fillRect(i * (w / 6), 0, w / 6, h);
+  }
+  g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, 0, w, 2);
+});
+
+/* Phase 3 — median strip: a flat patterned band down the centre of wide
+   streets (w >= 15) — red-brown geometric tiles with yellow edge bands.
+   Flat on purpose (y 0.24): a raised median would need the road graph split
+   into carriageways, which is out of scope for this phase; from the chase
+   camera it reads as the Alex median. */
+const texMedian = makeTex(128, 128, (g, w, h) => {
+  g.fillStyle = '#8a4a38'; g.fillRect(0, 0, w, h);
+  g.strokeStyle = 'rgba(232,214,180,.85)'; g.lineWidth = 3;
+  const s = w / 4;
+  for (let i = -1; i < 5; i++) {
+    g.beginPath(); g.moveTo(i * s, 0); g.lineTo(i * s + h, h); g.stroke();
+    g.beginPath(); g.moveTo(i * s + h, 0); g.lineTo(i * s, h); g.stroke();
+  }
+  g.fillStyle = '#a85a40';
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    if ((i + j) % 2) continue;
+    g.save(); g.translate((i + 0.5) * s, (j + 0.5) * s); g.rotate(Math.PI / 4);
+    g.fillRect(-s * 0.26, -s * 0.26, s * 0.52, s * 0.52); g.restore();
+  }
+  for (let i = 0; i < 700; i++) {
+    const v = (Math.random() * 30) | 0;
+    g.fillStyle = 'rgba(' + (150 + v) + ',' + (90 + v) + ',' + (66 + v) + ',.35)';
+    g.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+  }
+  g.fillStyle = '#e8b820'; g.fillRect(0, 0, w, 9); g.fillRect(0, h - 9, w, 9);
+  g.fillStyle = '#191920'; g.fillRect(0, 9, w, 2); g.fillRect(0, h - 11, w, 2);
 });
 
 const texDirt = makeTex(128, 128, (g, w, h) => {
@@ -208,8 +527,10 @@ const texDirt = makeTex(128, 128, (g, w, h) => {
 /* facades: 4 canvas-texture variants (window grid, shop style, Arabic sign
    strips). Plain corner (u>.88,v>.88) stays bare plaster — reused for roofs,
    roof props, balconies and awnings (vertex colour does the tinting). */
-const SHOP_WORDS = ['مخبز', 'صيدلية', 'قهوة', 'محل', 'مطعم', 'سوبر ماركت'];
-const SHOP_COLS = ['#2f5f4a', '#7a3f3a', '#3c4f7a', '#8a6a33', '#4a4a52', '#5c3f5e'];
+/* Phase 3 — shopfronts: saturated sign colours (Alex: red/green/pink/yellow
+   signs are what break a building into individual premises) + more words. */
+const SHOP_WORDS = ['مخبز', 'صيدلية', 'قهوة', 'محل', 'مطعم', 'سوبر ماركت', 'كشري', 'عصير', 'فرن', 'حلاق', 'موبايل', 'خضار', 'جزارة', 'كافيه'];
+const SHOP_COLS = ['#b03a2e', '#1e7a4c', '#c85a7a', '#d8a020', '#2f5f4a', '#7a3f3a', '#3c4f7a', '#8a6a33', '#4a4a52', '#5c3f5e'];
 function makeFacadePlan(cols, rows, opts) {
   const o = opts || {};
   const vTop = 0.94, vShop = 0.16;
@@ -240,29 +561,41 @@ function drawFacade(g, w, h, plan) {
   g.fillStyle = '#2a2e36'; g.fillRect(0, sy, w, h - sy);
   /* Phase 8 — 3 big signs per texture width (was 4 small ones): with the
      shop band mapped to a fixed 3 m and repeating only every ~7 m, each sign
-     is ~2.3 m wide on the wall and readable from the street. */
+     is ~2.3 m wide on the wall and readable from the street.
+     Phase 3 — signs are TALLER and bolder now (bigger coloured band, bigger
+     type), and each shop cell is either a glazed front (lit strip) or a
+     closed roller shutter (horizontal slats), so neighbouring shops stop
+     looking identical. */
   for (let i = 0; i < 3; i++) {
     const x = i * (w / 3);
     g.fillStyle = plan.shopCols[(i * 3 + 1) % plan.shopCols.length];
-    g.fillRect(x + 2, sy + 2, w / 3 - 4, h * 0.055);
-    g.fillStyle = '#f5efdf'; g.font = 'bold 17px sans-serif'; g.textAlign = 'center';
+    g.fillRect(x + 2, sy + 2, w / 3 - 4, h * 0.075);
+    g.fillStyle = '#f5efdf'; g.font = 'bold 21px sans-serif'; g.textAlign = 'center';
     /* Phase 4 — sign text is drawn mirrored: the building-face quads map
        texture-u in the opposite direction from a standard box (u increases
        toward the viewer's left on every face — the opposite of
        BoxGeometry), so unmirrored text reads backwards on the wall.
        Drawing it mirrored here un-mirrors it on the facade. Windows,
        awnings and strips are symmetric, so only the text needs this. */
-    const _tx = x + w / 6, _ty = sy + h * 0.048;
+    const _tx = x + w / 6, _ty = sy + h * 0.062;
     g.save(); g.translate(2 * _tx, 0); g.scale(-1, 1);
     g.fillText(plan.signWords[(i + plan.cols) % plan.signWords.length], _tx, _ty);
     g.restore();
     if (plan.awning) {
-      for (let s = 0; s < 6; s++) { g.fillStyle = s % 2 ? '#e8e2d2' : '#7a3f3a'; g.fillRect(x + 3 + s * (w / 18), sy + h * 0.058, w / 18, h * 0.045); }
+      for (let s = 0; s < 6; s++) { g.fillStyle = s % 2 ? '#e8e2d2' : '#7a3f3a'; g.fillRect(x + 3 + s * (w / 18), sy + h * 0.078, w / 18, h * 0.045); }
     }
-    g.fillStyle = 'rgba(12,14,20,.82)';
-    g.fillRect(x + 6, sy + h * 0.065, w / 3 - 12, h * 0.07);
-    g.fillStyle = 'rgba(255,214,150,.45)';
-    g.fillRect(x + 9, sy + h * 0.072, w / 3 - 18, h * 0.035);
+    if (hash01(x + i * 91.7 + plan.cols * 13.1, sy) < 0.35) {
+      /* closed roller shutter: horizontal slats */
+      g.fillStyle = '#8a8578';
+      g.fillRect(x + 6, sy + h * 0.085, w / 3 - 12, h * 0.065);
+      g.fillStyle = 'rgba(40,38,34,.55)';
+      for (let s = 0; s < 5; s++) g.fillRect(x + 6, sy + h * (0.09 + s * 0.012), w / 3 - 12, 2);
+    } else {
+      g.fillStyle = 'rgba(12,14,20,.82)';
+      g.fillRect(x + 6, sy + h * 0.085, w / 3 - 12, h * 0.065);
+      g.fillStyle = 'rgba(255,214,150,.45)';
+      g.fillRect(x + 9, sy + h * 0.092, w / 3 - 18, h * 0.035);
+    }
   }
   g.fillStyle = '#ece7dd'; g.fillRect(w * 0.88, h * 0.88, w * 0.12, h * 0.12);
 }
@@ -285,15 +618,20 @@ const texEmissives = FACADE_VARIANTS.map((p) => makeTex(256, 256, (g, w, h) => {
   const sy = h * (1 - p.vShop);
   for (let i = 0; i < 3; i++) {
     g.fillStyle = 'rgba(255,206,140,.85)';
-    g.fillRect(i * (w / 3) + 9, sy + h * 0.072, w / 3 - 18, h * 0.035);
+    g.fillRect(i * (w / 3) + 9, sy + h * 0.092, w / 3 - 18, h * 0.035);
   }
 }));
 
 /* ------------------------------------------------------------------ sky + light */
 const SKIES = {
-  dusk: { top: 0x18213c, mid: 0x9c5a4e, bot: 0x2a2226, sun: 0xffa860, fog: 0x8f6a52, hemiSky: 0x9db4e0, hemiGround: 0x4a3f36, hemi: 0.85, dir: 0xffb27a, dirI: 1.35, amb: 0.5, lamp: 1.0, exp: 1.02 },
-  day: { top: 0x2f6fb5, mid: 0xa9cbe8, bot: 0x6d6659, sun: 0xfff3d0, fog: 0xb9c6cf, hemiSky: 0xcfe4ff, hemiGround: 0x6a6152, hemi: 1.15, dir: 0xfff2d8, dirI: 2.0, amb: 0.7, lamp: 0.0, exp: 1.0 },
-  night: { top: 0x04060e, mid: 0x0b1424, bot: 0x14161c, sun: 0x9fb8e0, fog: 0x141a26, hemiSky: 0x33456b, hemiGround: 0x1c1b20, hemi: 0.45, dir: 0x9fb4e0, dirI: 0.55, amb: 0.3, lamp: 1.5, exp: 1.08 }
+  /* Phase 3 — dusk is now a warmer golden hour (the Alex look): deeper
+     orange sun + peach haze, and a nearer fog far so distant buildings
+     dissolve into orange silhouettes instead of staying crisp boxes.
+     fogNear/fogFar are the clear-weather fog planes per preset (SET.fog
+     still pulls them to 25–200 m). */
+  dusk: { top: 0x1e2242, mid: 0xb06a44, bot: 0x33222a, sun: 0xff9a4d, fog: 0xa5703f, hemiSky: 0xb8a888, hemiGround: 0x54423a, hemi: 0.9, dir: 0xffb27a, dirI: 1.5, amb: 0.5, lamp: 1.0, exp: 1.06, fogNear: 60, fogFar: 340 },
+  day: { top: 0x2f6fb5, mid: 0xa9cbe8, bot: 0x6d6659, sun: 0xfff3d0, fog: 0xb9c6cf, hemiSky: 0xcfe4ff, hemiGround: 0x6a6152, hemi: 1.15, dir: 0xfff2d8, dirI: 2.0, amb: 0.7, lamp: 0.0, exp: 1.0, fogNear: 100, fogFar: 500 },
+  night: { top: 0x04060e, mid: 0x0b1424, bot: 0x14161c, sun: 0x9fb8e0, fog: 0x141a26, hemiSky: 0x33456b, hemiGround: 0x1c1b20, hemi: 0.45, dir: 0x9fb4e0, dirI: 0.55, amb: 0.3, lamp: 1.5, exp: 1.08, fogNear: 80, fogFar: 430 }
 };
 
 const skyU = {
@@ -349,16 +687,23 @@ function applyTod() {
 }
 
 /* Phase 6 — optional light fog (weather variant): reuses the tod fog colour,
-   only pulls the fog planes in. Normal: 80–430 m; foggy: 25–200 m. */
+   only pulls the fog planes in. Normal: the tod preset's planes
+   (dusk 60–340 m, day 100–500 m, night 80–430 m); foggy: 25–200 m. */
 function applyFog() {
   if (SET.fog) { scene.fog.near = 25; scene.fog.far = 200; }
-  else { scene.fog.near = 80; scene.fog.far = 430; }
+  else {
+    const S = SKIES[SET.tod] || SKIES.dusk;
+    scene.fog.near = S.fogNear; scene.fog.far = S.fogFar;
+  }
 }
 
 /* ------------------------------------------------------------------ street data */
 const CLS_W = { trunk: 26, primary: 20, secondary: 15, tertiary: 12, residential: 9, service: 7, footway: 3, unclassified: 9 };
-/* شارع محب is tagged residential in OSM but is a major street — render it wider. */
-const NAME_W = { 'شارع محب': 16 };
+/* شارع محب is tagged residential in OSM but is a major street — render it wider.
+   Phase 2 — same for شارع شكري القوتلي: OSM says residential, but it is a
+   ~16 m boulevard (Ahmed: "you never feel you reach Qawatli"). At w=16 it
+   also gets the Phase 3 median band, zebras and double-arm lamps. */
+const NAME_W = { 'شارع محب': 16, 'شارع شكري القوتلي (شارع مدرسة التجارة)': 16 };
 const LINES = [];        // { pts:[{x,z}], w, name, cls }
 const segs = [];
 for (const st of STREETS) {
@@ -442,6 +787,27 @@ function nearestNamedStreet(px, pz, radius) {
   return bestD <= rad ? best : '';
 }
 
+/* Phase 2 — nearest segment of a NAMED street (the spawn must land on
+   Qawatli, not on whatever unnamed lane happens to be closest to the pin).
+   namePart is a substring of the street's display name. */
+function nearestNamedSeg(namePart, px, pz, radius) {
+  const rad = radius || 120;
+  const n = Math.max(1, Math.ceil(rad / SCELL));
+  const cx0 = Math.floor(px / SCELL), cz0 = Math.floor(pz / SCELL);
+  let best = null, bestD = Infinity;
+  for (let cx = cx0 - n; cx <= cx0 + n; cx++) for (let cz = cz0 - n; cz <= cz0 + n; cz++) {
+    const a = segGrid.get(cx + ',' + cz);
+    if (!a) continue;
+    for (const id of a) {
+      const s = segs[id];
+      if (!s.name || s.name.indexOf(namePart) < 0) continue;
+      const r = segDist(px, pz, s);
+      if (r.d < bestD) { bestD = r.d; best = { seg: s, d: r.d, cx: r.cx, cz: r.cz }; }
+    }
+  }
+  return bestD <= rad ? best : null;
+}
+
 /* Phase 3 — destinations layer (destinations.js): nearest listed place to a
    point, within radius. Returns the entry or null. Place names live in that
    file only — never in the street geometry. */
@@ -513,7 +879,7 @@ scene.add(ground);
    real step up from the road — the old 0.17 sat below the asphalt and the
    sidewalk blended into the road. */
 const SIDEWALK_Y = 0.28;
-const B_asphalt = newBuf(false), B_walk = newBuf(false), B_kerb = newBuf(false), B_dash = newBuf(false);
+const B_asphalt = newBuf(false), B_walk = newBuf(false), B_kerb = newBuf(false), B_dash = newBuf(false), B_median = newBuf(false);
 for (let li = 0; li < LINES.length; li++) {
   const L = LINES[li];
   const hw = L.w / 2;
@@ -557,7 +923,22 @@ for (let li = 0; li < LINES.length; li++) {
       { x: iR[i + 1].x, y: wy, z: iR[i + 1].z }, { x: iR[i].x, y: wy, z: iR[i].z },
       [[u0, 0], [u1, 0], [u1, 1], [u0, 1]], nr, null);
 
+    /* Phase 3 — patterned median band down the centre of wide streets
+       (w >= 15): flat textured strip at y 0.24 (above the dashes, below
+       nothing else) — no collision, the road graph still routes down the
+       centreline. One quad per segment. */
+    if (L.w >= 15) {
+      const mx = -(b.z - a.z) / segLen * 0.8, mz = (b.x - a.x) / segLen * 0.8;
+      addQuad(B_median,
+        { x: a.x + mx, y: 0.24, z: a.z + mz }, { x: b.x + mx, y: 0.24, z: b.z + mz },
+        { x: b.x - mx, y: 0.24, z: b.z - mz }, { x: a.x - mx, y: 0.24, z: a.z - mz },
+        [[u0, 0], [u1, 0], [u1, 1], [u0, 1]], UP, null);
+    }
+
     if (L.w >= 12 && segLen > 2) {
+      /* Phase 3 — the median band replaces the centre dashes on wide
+         streets (the dashes would z-fight under it anyway). */
+      if (L.w < 15) {
       const steps = Math.max(1, Math.floor(segLen / 7));
       for (let k = 0; k < steps; k++) {
         const t0 = (k + 0.15) / steps, t1 = (k + 0.62) / steps;
@@ -568,6 +949,7 @@ for (let li = 0; li < LINES.length; li++) {
           { x: p0.x + nx, y: 0.235, z: p0.z + nz }, { x: p1.x + nx, y: 0.235, z: p1.z + nz },
           { x: p1.x - nx, y: 0.235, z: p1.z - nz }, { x: p0.x - nx, y: 0.235, z: p0.z - nz },
           [[0, 0], [1, 0], [1, 1], [0, 1]], UP, null);
+      }
       }
       /* Phase 4 — zebra crossings on major streets (w >= 15), one every
          ~260 m: 4 white bars across the road, same merged dash buffer. */
@@ -600,22 +982,29 @@ for (let li = 0; li < LINES.length; li++) {
 
 const matAsphalt = new THREE.MeshStandardMaterial({ map: texAsphalt, roughness: 0.78, metalness: 0.02, color: 0xf2f2f8, side: THREE.DoubleSide });
 const matWalk = new THREE.MeshStandardMaterial({ map: texWalk, roughness: 0.95, color: 0xffffff, side: THREE.DoubleSide });
-const matKerb = new THREE.MeshStandardMaterial({ color: 0xd8d8d8, roughness: 0.95, side: THREE.DoubleSide });
+/* Phase 3 — the kerb is no longer plain grey: black-and-yellow painted
+   blocks (texKerb), the single strongest road-definition device in the
+   reference. The texture repeats every 9 m along the kerb. */
+const matKerb = new THREE.MeshStandardMaterial({ map: texKerb, roughness: 0.95, side: THREE.DoubleSide });
 const matDash = new THREE.MeshStandardMaterial({ color: 0xe8e2c8, roughness: 0.9, side: THREE.DoubleSide });
+const matMedian = new THREE.MeshStandardMaterial({ map: texMedian, roughness: 0.9, side: THREE.DoubleSide });
 scene.add(new THREE.Mesh(toGeom(B_asphalt), matAsphalt));
 scene.add(new THREE.Mesh(toGeom(B_walk), matWalk));
 scene.add(new THREE.Mesh(toGeom(B_kerb), matKerb));
 scene.add(new THREE.Mesh(toGeom(B_dash), matDash));
+scene.add(new THREE.Mesh(toGeom(B_median), matMedian));
 
 /* ------------------------------------------------------------------ buildings */
 /* Phase 8 — wider, less beige: faded terracotta / ochre / teal / dusty rose /
    steel blue / sage next to the old beige + blue / green / whitewash, so
    neighbouring buildings actually read as different colours from the chase
    camera instead of one beige mass. All still muted, sun-faded Egyptian
-   street colours — nothing saturated enough to look cartoonish. */
-const WALLS_OK = [0xd7c6a8, 0xc9b596, 0xbda98c, 0xe0d2b8, 0xbfae94, 0xcdb9a0, 0xa8917a, 0xd2bfa2,
-  0x9fb4b8, 0x8fa8a0, 0xe8e4da, 0xa8b8c8, 0x7d9b8a, 0xd8cfc0, 0xb8c4b0, 0xc8d4dc,
-  0xb0705a, 0xc8a86a, 0x7a9a8a, 0x8a7a9a, 0x6a8a9a, 0xd8c86a, 0xa85a5a, 0x9a8a6a,
+   street colours — nothing saturated enough to look cartoonish.
+   Phase 3 — pushed further toward the Alex palette: cream, sand, pale
+   ochre, light brown, off-white, occasional pale pink / red-brown. */
+const WALLS_OK = [0xe6d6b8, 0xdcc49a, 0xd8b89a, 0xc9a184, 0xe0d2b8, 0xd2bfa2, 0xcdb9a0, 0xa8917a,
+  0xd9a0a0, 0xc98a7a, 0xb0705a, 0xc8a86a, 0x9fb4b8, 0x8fa8a0, 0xe8e4da, 0xa8b8c8, 0x7d9b8a, 0xd8cfc0, 0xb8c4b0, 0xc8d4dc,
+  0x7a9a8a, 0x8a7a9a, 0x6a8a9a, 0xd8c86a, 0xa85a5a, 0x9a8a6a,
   0x5a7a8a, 0xc09070, 0x8a9a6a, 0xb08a7a, 0x7a8a9a, 0xd8b878];
 const obbs = [];
 const bGrid = new Map();
@@ -722,12 +1111,14 @@ function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN, zone, o) {
     addBox(B, cx, cz, w + 0.4, 0.35, d + 0.4, ang, y1, col.clone().multiplyScalar(0.92));
     roofY = y1 + 0.35;
   }
-  /* roof props (seeded): water tank / AC unit / satellite dish, sometimes two */
+  /* roof props (seeded): water tank / AC unit / satellite dish, sometimes two.
+     Phase 3 — tanks are more common and bigger (Alex: tanks silhouetted
+     against the sky are part of the skyline), AC second. */
   const r1 = hash01(cx + 3.1, cz - 7.7);
   if (top && r1 < 0.72) {
     const tx = cx + (hash01(cx, cz + 1.3) - 0.5) * w * 0.4, tz = cz + (hash01(cx + 9.2, cz) - 0.5) * d * 0.4;
-    if (r1 < 0.3) addBox(B, tx, tz, 1.5, 1.5, 1.5, ang, roofY, new THREE.Color(0x3a4148));
-    else if (r1 < 0.45) addBox(B, tx, tz, 1.0, 0.6, 0.8, ang, roofY, new THREE.Color(0xb9bcbe));
+    if (r1 < 0.4) addBox(B, tx, tz, 1.7, 1.7, 1.7, ang, roofY, new THREE.Color(0x2e3338));
+    else if (r1 < 0.52) addBox(B, tx, tz, 1.0, 0.6, 0.8, ang, roofY, new THREE.Color(0xb9bcbe));
     else { addBox(B, tx, tz, 0.12, 1.0, 0.12, ang, roofY, new THREE.Color(0x555555)); addBox(B, tx, tz, 0.9, 0.12, 0.9, ang + 0.6, roofY + 0.9, new THREE.Color(0xd8d8d8)); }
     if (r1 > 0.55) {
       const tx2 = cx + (hash01(cx - 2.4, cz + 8.8) - 0.5) * w * 0.4, tz2 = cz + (hash01(cx + 7.7, cz - 4.1) - 0.5) * d * 0.4;
@@ -755,10 +1146,20 @@ function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN, zone, o) {
       break;
     }
   }
-  /* shop awning over the ground-floor shops, on the street face */
-  if (street && y0 === 0 && r2 > 0.7) {
+  /* shop awning over the ground-floor shops, on the street face.
+     Phase 3 — awnings are more common on the commercial spine (55% there)
+     and come in varied colours instead of one red. */
+  if (street && y0 === 0 && r2 > (zone === 'comm' ? 0.45 : 0.7)) {
     const ac = P(0, fz * (hd + 0.5));
-    addBox(B, ac.x, ac.z, w * 0.8, 0.16, 1.0, ang, 3.05, new THREE.Color(0x7a3f3a));
+    addBox(B, ac.x, ac.z, w * 0.8, 0.16, 1.0, ang, 3.05, new THREE.Color(pick([0x7a3f3a, 0x2f5f4a, 0x3c4f7a, 0xd8a020, 0xc85a7a])));
+  }
+  /* Phase 3 — projecting sign: a thin bright blade sticking out of the
+     street face above the shops (Alex's hanging shop banners — the device
+     that breaks one long box into individual premises). Commercial
+     buildings only, one per building at most. */
+  if (street && y0 === 0 && zone === 'comm' && hash01(cx + 17.3, cz - 11.9) < 0.5) {
+    const sc = P(0, fz * (hd + 0.55));
+    addBox(B, sc.x, sc.z, 0.14, 0.85, 1.15, ang, 3.5, new THREE.Color(pick([0xb03a2e, 0x1e7a4c, 0xc85a7a, 0xd8a020, 0x2f5f4a])));
   }
   /* Phase 4 — factory sheds: a raised monitor roof + a brick chimney on
      some textile-belt buildings (main buildings only, not the rooftop
@@ -838,12 +1239,18 @@ function buildHouse(cx, cz, w, d, h, ang, faceN, zone, vi, hex, noWing) {
     }
   }
   const rS = hash01(cx + 21.3, cz - 8.8);
-  if (h >= 12 && rS < 0.40) {
+  /* Phase 3 — setbacks are more common on the commercial spine (55% of
+     tall buildings), and the upper tier is now OFFSET along the street
+     (±1.2 m) instead of centred, so the silhouette steps in plan as well
+     as in height (Alex: facades stepping slightly in and out). */
+  if (h >= 12 && rS < (zone === 'comm' ? 0.55 : 0.40)) {
     setbackN++;
     const h1 = Math.max(6.2, Math.floor(h * 0.55 / 3.1) * 3.1);
     const h2 = Math.max(3.1, h - h1);
     addBuilding(cx, cz, w, d, h1, ang, hex, true, vi, faceN, zone, { top: false, totalH: h });
-    addBuilding(cx, cz, w * 0.78, d * 0.78, h2, ang, hex, false, vi, faceN, zone, { y0: h1 });
+    const ox = (hash01(cx + 4.7, cz - 2.2) - 0.5) * 2.4;
+    const _c = Math.cos(ang), _s = Math.sin(ang);
+    addBuilding(cx + ox * _c, cz + ox * _s, w * 0.78, d * 0.78, h2, ang, hex, false, vi, faceN, zone, { y0: h1 });
   } else {
     addBuilding(cx, cz, w, d, h, ang, hex, true, vi, faceN, zone, {});
   }
@@ -914,7 +1321,7 @@ function zoneAt(x, z) {
   return 'gen';
 }
 const ZONE_COLS = {
-  comm: [0xd7c6a8, 0xc9a06a, 0xbda98c, 0xe0d2b8, 0x9fb4b8, 0x8fa8a0, 0xc8b090, 0xa8b8c8, 0xb0705a, 0xc8a86a, 0x7a9a8a, 0x6a8a9a, 0xd8c86a],
+  comm: [0xe6d6b8, 0xdcc49a, 0xd8b89a, 0xc9a184, 0xe0d2b8, 0xd9a0a0, 0xc98a7a, 0xb0705a, 0xc8a86a, 0x9fb4b8, 0x8fa8a0, 0xc8b090, 0xa8b8c8, 0xd8c86a],
   fact: [0x9a8f80, 0x8a7a6a, 0x7a7a72, 0x8a5a44, 0xa89a88, 0x6f6a62],
   res: [0xe8e4da, 0xdcd4c2, 0xe0d2b8, 0xd2c4ae, 0xcdb9a0, 0xefe8da, 0xd8c86a, 0x8a9a6a, 0xc09070],
   gen: WALLS_OK
@@ -1023,6 +1430,29 @@ function addPole(x, z, h) {
   addQuad(B_bulb, { x: x - s, y: h + 0.25, z: z - s }, { x: x + s, y: h + 0.25, z: z - s }, { x: x + s, y: h + 0.25, z: z + s }, { x: x - s, y: h + 0.25, z: z + s }, [[0, 0], [1, 0], [1, 1], [0, 1]], UP, null);
 }
 
+/* Phase 3 — ornate double-arm lamps on main streets (Alex): a horizontal
+   crossarm from the pole top toward the road + a second lamp head over the
+   road, so the lamp reads as a double arm instead of a bare pole. Same
+   merged buffers, +4 quads per main-street lamp. (dx, dz) points from the
+   pole toward the road. */
+function addLampArm(x, z, h, dx, dz) {
+  const ex = x + dx * 1.15, ez = z + dz * 1.15;
+  const px = -dz, pz = dx, t = 0.05;
+  addQuad(B_pole, { x: x - px * t, y: h - 0.04, z: z - pz * t }, { x: ex - px * t, y: h - 0.04, z: ez - pz * t },
+    { x: ex + px * t, y: h - 0.04, z: ez + pz * t }, { x: x + px * t, y: h - 0.04, z: z + pz * t },
+    [[0, 0], [1, 0], [1, 1], [0, 1]], UP, null);
+  addQuad(B_pole, { x: x - px * t, y: h - 0.12, z: z - pz * t }, { x: ex - px * t, y: h - 0.12, z: ez - pz * t },
+    { x: ex - px * t, y: h + 0.02, z: ez - pz * t }, { x: x - px * t, y: h + 0.02, z: z - pz * t },
+    [[0, 0], [1, 0], [1, 1], [0, 1]], { x: -pz, y: 0, z: px }, null);
+  const s = 0.3;
+  addQuad(B_bulb, { x: ex - s, y: h - 0.1, z: ez - s }, { x: ex + s, y: h - 0.1, z: ez - s },
+    { x: ex + s, y: h + 0.15, z: ez - s }, { x: ex - s, y: h + 0.15, z: ez - s },
+    [[0, 0], [1, 0], [1, 1], [0, 1]], { x: 0, y: 0, z: -1 }, null);
+  addQuad(B_bulb, { x: ex - s, y: h + 0.15, z: ez - s }, { x: ex + s, y: h + 0.15, z: ez - s },
+    { x: ex + s, y: h + 0.15, z: ez + s }, { x: ex - s, y: h + 0.15, z: ez + s },
+    [[0, 0], [1, 0], [1, 1], [0, 1]], UP, null);
+}
+
 function addPalm(x, z) {
   const h = rand(4.5, 7), r = 0.22;
   addQuad(B_trunk, { x: x - r, y: 0, z: z - r }, { x: x + r, y: 0, z: z - r }, { x: x + r, y: h, z: z - r }, { x: x - r, y: h, z: z - r }, [[0, 0], [1, 0], [1, 1], [0, 1]], { x: 0, y: 0, z: -1 }, null);
@@ -1054,7 +1484,10 @@ for (const L of LINES) {
       const px = lerp(a.x, b.x, t), pz = lerp(a.z, b.z, t);
       const side = k % 2 ? 1 : -1;
       const off = half + 1.5;
-      addPole(px + nx * side * off, pz + nz * side * off, rand(4.6, 5.6));
+      const lx = px + nx * side * off, lz = pz + nz * side * off;
+      const lh = rand(4.6, 5.6);
+      addPole(lx, lz, lh);
+      if (L.w >= 15) addLampArm(lx, lz, lh, -nx * side, -nz * side);
       if (L.w >= 15 && Math.random() < 0.55) {
         addPalm(px - nx * side * (half + 1.4), pz - nz * side * (half + 1.4));
       }
@@ -1138,6 +1571,46 @@ for (const L of LINES) {
   }
 }
 scene.add(new THREE.Mesh(toGeom(B_kiosk), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })));
+
+/* Phase 3 — street furniture: bins + benches on the sidewalks of major
+   streets (w >= 12), every ~90 m, capped at 600. One merged buffer, no
+   collision — they sit at the sidewalk edge off the carriageway, and a ped
+   clipping one occasionally is cosmetic. */
+const B_furn = newBuf(true);
+let furnN = 0;
+for (const L of LINES) {
+  if (furnN >= 600) break;
+  if (L.w < 12) continue;
+  const half = L.w / 2;
+  let run = 0;
+  for (let i = 0; i < L.pts.length - 1; i++) {
+    const a = L.pts[i], b = L.pts[i + 1];
+    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+    if (segLen < 4) { run += segLen; continue; }
+    const ang = Math.atan2(b.z - a.z, b.x - a.x);
+    const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
+    const cc = Math.cos(ang), ss = Math.sin(ang);
+    for (let k = Math.max(1, Math.ceil(run / 90)); k * 90 <= run + segLen && furnN < 600; k++) {
+      const t = (k * 90 - run) / segLen;
+      const side = k % 2 ? 1 : -1;
+      const px = lerp(a.x, b.x, t) + nx * side * (half + 1.6), pz = lerp(a.z, b.z, t) + nz * side * (half + 1.6);
+      if (inClearRect(px, pz)) continue;
+      if (hash01(px + 0.3, pz - 0.9) > 0.55) continue;
+      if (hash01(px - 1.7, pz + 2.3) < 0.5) {
+        addBox(B_furn, px, pz, 0.55, 0.95, 0.55, ang, SIDEWALK_Y, new THREE.Color(0x2f4a3a));
+        addBox(B_furn, px, pz, 0.6, 0.08, 0.6, ang, SIDEWALK_Y + 0.95, new THREE.Color(0x222222));
+      } else {
+        addBox(B_furn, px, pz, 1.8, 0.12, 0.5, ang, SIDEWALK_Y + 0.45, new THREE.Color(0x8a6a42));
+        addBox(B_furn, px + nx * side * 0.22, pz + nz * side * 0.22, 1.8, 0.5, 0.08, ang, SIDEWALK_Y + 0.55, new THREE.Color(0x7a5a38));
+        addBox(B_furn, px - 0.7 * cc, pz - 0.7 * ss, 0.1, 0.45, 0.45, ang, SIDEWALK_Y, new THREE.Color(0x2b2b30));
+        addBox(B_furn, px + 0.7 * cc, pz + 0.7 * ss, 0.1, 0.45, 0.45, ang, SIDEWALK_Y, new THREE.Color(0x2b2b30));
+      }
+      furnN++;
+    }
+    run += segLen;
+  }
+}
+scene.add(new THREE.Mesh(toGeom(B_furn), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })));
 
 /* overhead cables on two main streets: tall utility poles on both sides
    with crossarms, + 2 sagging wires per side in one LineSegments */
@@ -1848,7 +2321,7 @@ function lineAt(li, dist) {
 const drivable = [];
 for (let i = 0; i < LINES.length; i++) if (LINES[i].w >= 9 && lineLen[i].total > 30) drivable.push(i);
 
-const CAR_COLS = [0xdfe6ee, 0xe8dfc8, 0xcfe0d6, 0xd9534f, 0x2f6fb0, 0x8d8f96, 0xd9a13c, 0x6d7f6a];
+const CAR_COLS = [0xdfe6ee, 0xe8dfc8, 0xcfe0d6, 0xd9534f, 0x2f6fb0, 0x8d8f96, 0xd9a13c, 0x6d7f6a, 0x3a6a6a, 0x5a3a3a, 0x4a5a3a]; /* Phase 3: +3 dusty colours */
 const PED_COLS = [0x8e4b3f, 0x2f5f4a, 0x3c4f7a, 0x8a6a33, 0x4a4a52, 0x7a3f6a, 0xb98a4a];
 
 function boxInto(B, cx, cy, cz, w, h, d, hex) {
@@ -2557,11 +3030,21 @@ lmObb(-17.5, 1572.5, 10, 7, 0, 7);
 
 /* ------------------------------------------------------------------ player */
 const player = { x: 0, z: 0, ang: 0, speed: 0, wheelSpin: 0, bump: 0 };
+/* Phase 2 — spawn ON شارع شكري القوتلي at its south end (Ahmed's pin
+   30.97574,31.17032 -> x=192.8, z=-369.2), facing NORTH up the boulevard
+   toward Moheb. The old spawn (0,0) sat on an unnamed residential lane
+   ~50 m from any named street, so the street pill was empty and the player
+   never felt they were on Qawatli. nearestNamedSeg pins the spawn to a
+   Qawatli segment (not just the nearest road, which could be a crossing
+   lane); the generic nearestRoad is the fallback only. */
+const SPAWN = { x: 192.7, z: -369.2, street: 'شكري القوتلي' };
 (function startPos() {
-  const nr = nearestRoad(0, 0, 400);
+  const nr = nearestNamedSeg(SPAWN.street, SPAWN.x, SPAWN.z, 60) || nearestRoad(SPAWN.x, SPAWN.z, 60);
   if (nr) {
     player.x = nr.cx; player.z = nr.cz;
-    player.ang = Math.atan2(nr.seg.x2 - nr.seg.x1, nr.seg.z2 - nr.seg.z1);
+    let ang = Math.atan2(nr.seg.x2 - nr.seg.x1, nr.seg.z2 - nr.seg.z1);
+    if (Math.cos(ang) > 0) ang += Math.PI; /* face north (decreasing z) */
+    player.ang = ang;
   }
 })();
 const RADIUS = 1.25;
@@ -2836,7 +3319,7 @@ function updateCamera(dt) {
     SET.camHeight * (0.55 + 0.45 * (back / SET.camDist)),
     player.z - fz * back
   );
-  _lookV.set(player.x + fx * 8.5, 2.3, player.z + fz * 8.5);
+  _lookV.set(player.x + fx * 8.5, 2.1, player.z + fz * 8.5); /* Phase 3: 2.3 -> 2.1, closer camera looks slightly down the road */
   if (!camInit) { camPos.copy(_wantV); camLook.copy(_lookV); camInit = true; }
   const k = 1 - Math.exp(-9 * dt);
   camPos.lerp(_wantV, k);
@@ -3749,7 +4232,10 @@ function updateHUD(dt) {
   }
   /* N1 — compass: heading strip + nearest landmarks, live (10 Hz with the HUD). */
   updateCompass();
-  const nm = roadAhead && roadAhead.seg ? roadAhead.seg.name : '';
+  /* Phase 2 — the pill never stays empty on an unnamed lane: fall back to
+     the nearest named street within 80 m (the old spawn left it blank). */
+  let nm = roadAhead && roadAhead.seg ? roadAhead.seg.name : '';
+  if (!nm) nm = nearestNamedStreet(player.x, player.z, 80);
   if (elStreet.textContent !== nm) elStreet.textContent = nm || '';
   if (game.state === 'dropoff') {
     elTimerWrap.classList.add('on');
@@ -3792,8 +4278,20 @@ if (typeof POIS !== 'undefined') {
   }
 }
 
-/* ------------------------------------------------------------------ audio */
-let actx = null, engOsc = null, engOsc2 = null, engGain = null, engFilter = null;
+/* ------------------------------------------------------------------ audio
+   Sound Phase 1 (2026-12-17): the engine is a soft tuk-tuk putt-putt, not
+   the old raw sawtooth pair (48–143 Hz + lowpass up to 1200 Hz — that
+   harsh harmonic stack is what Ahmed found annoying). Chain:
+     sine base osc (28–60 Hz by speed) -> putt gain (AM) -> lowpass
+       (180–400 Hz) -> master engine gain -> destination
+     looped white-noise source -> bandpass ~260 Hz -> small chug gain
+       -> same lowpass (adds the exhaust chug texture)
+     square LFO (putt rate 5–19 Hz by speed) -> ±0.5 on the putt gain,
+       so the base pulses 0..1 instead of droning.
+   Everything still tracks speed; the master gain stays quiet
+   (0.015–0.065 × SET.engineVol) and SET.sound still mutes it. */
+let actx = null, engOsc = null, engLfo = null, engNoise = null, engPutt = null, engChug = null, engGain = null, engFilter = null;
+let _engNoiseBuf = null;
 function ensureAudio() {
   if (actx) return;
   /* Task 6 — the context is shared by the engine AND the effects: it is
@@ -3801,26 +4299,37 @@ function ensureAudio() {
      SET.sfx can still play. updateAudio keeps the engine silent then. */
   try {
     actx = new (window.AudioContext || window.webkitAudioContext)();
-    engOsc = actx.createOscillator(); engOsc.type = 'sawtooth';
-    /* Task 6 — second sawtooth, +8 cents detune: a slightly fatter hum
-       for almost no cost (same filter + gain). */
-    engOsc2 = actx.createOscillator(); engOsc2.type = 'sawtooth'; engOsc2.detune.value = 8;
-    engFilter = actx.createBiquadFilter(); engFilter.type = 'lowpass'; engFilter.frequency.value = 420;
+    /* Base: one low sine — almost no harmonics of its own. */
+    engOsc = actx.createOscillator(); engOsc.type = 'sine'; engOsc.frequency.value = 30;
+    /* Putt: an AM gain stage. Base level 0.5, LFO swings it ±0.5. */
+    engPutt = actx.createGain(); engPutt.gain.value = 0.5;
+    engLfo = actx.createOscillator(); engLfo.type = 'square'; engLfo.frequency.value = 6;
+    const lfoGain = actx.createGain(); lfoGain.gain.value = 0.5;
+    engLfo.connect(lfoGain); lfoGain.connect(engPutt.gain);
+    /* Chug: looped noise through a low bandpass, kept quiet. */
+    _engNoiseBuf = actx.createBuffer(1, actx.sampleRate * 1, actx.sampleRate);
+    const d = _engNoiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    engNoise = actx.createBufferSource(); engNoise.buffer = _engNoiseBuf; engNoise.loop = true;
+    const bp = actx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 260; bp.Q.value = 0.7;
+    engChug = actx.createGain(); engChug.gain.value = 0.35;
+    engNoise.connect(bp); bp.connect(engChug); engChug.connect(engPutt);
+    engFilter = actx.createBiquadFilter(); engFilter.type = 'lowpass'; engFilter.frequency.value = 200;
     engGain = actx.createGain(); engGain.gain.value = 0.0;
-    engOsc.connect(engFilter); engOsc2.connect(engFilter);
+    engOsc.connect(engPutt); engPutt.connect(engFilter);
     engFilter.connect(engGain); engGain.connect(actx.destination);
-    engOsc.frequency.value = 55; engOsc2.frequency.value = 55;
-    engOsc.start(); engOsc2.start();
+    engOsc.start(); engLfo.start(); engNoise.start();
   } catch (e) { actx = null; }
 }
 function updateAudio() {
   if (!actx || !engGain) return;
   const sp = Math.abs(player.speed) / (effTopSpeed() / 3.6); /* N6: vehicle top speed */
   const on = SET.sound && running;
-  engGain.gain.value = on ? 0.02 + sp * 0.07 : 0;
-  engOsc.frequency.value = 48 + sp * 95;
-  if (engOsc2) engOsc2.frequency.value = 48 + sp * 95;
-  engFilter.frequency.value = 300 + sp * 900;
+  /* Quiet master: 0.015 at idle, 0.065 at top speed, scaled by the slider. */
+  engGain.gain.value = on ? (0.015 + sp * 0.05) * clamp(SET.engineVol, 0, 1) : 0;
+  engOsc.frequency.value = 28 + sp * 32;          /* 28–60 Hz base */
+  engLfo.frequency.value = 5 + sp * 14;           /* 5–19 Hz putt rate */
+  engFilter.frequency.value = 180 + sp * 220;     /* 180–400 Hz, rolled off */
 }
 function blip(freq) {
   /* Phase 6 — blips are effects (SET.sfx), not the engine (SET.sound). */
@@ -3830,7 +4339,7 @@ function blip(freq) {
   g.gain.value = 0.0001;
   o.connect(g); g.connect(actx.destination);
   const t = actx.currentTime;
-  g.gain.exponentialRampToValueAtTime(0.16, t + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.16 * sfxMaster(), t + 0.02);
   g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
   o.start(t); o.stop(t + 0.32);
 }
@@ -3849,6 +4358,11 @@ function blip(freq) {
 /* Per-sound peak gains (0..1). */
 const SFX_VOL = { click: 0.10, pickup: 0.16, board: 0.10, dropoff: 0.16, cash: 0.13,
   thudCar: 0.24, thudPed: 0.15, cancel: 0.14, warn: 0.11, jingle: 0.16 };
+/* Sound Phase 1 (2026-12-17): the effects volume slider (SET.sfxVol, 0..1)
+   scales every effect — sfxTone/sfxNoise multiply the per-sound peak by
+   it, and the few sounds with inline gains (blip, horn, siren, distant
+   horn) multiply theirs too. SET.sfx stays the master on/off switch. */
+const sfxMaster = () => clamp(typeof SET.sfxVol === 'number' ? SET.sfxVol : 1, 0, 1);
 /* Dev spy: names of every SFX actually played, in order (see __sfx.log). */
 const sfxLog = [];
 /* One enveloped oscillator, optional pitch glide (f0 -> f1) and start delay
@@ -3862,7 +4376,7 @@ function sfxTone(o) {
   osc.frequency.setValueAtTime(Math.max(1, o.f0), t0);
   if (o.f1 && o.f1 !== o.f0) osc.frequency.exponentialRampToValueAtTime(Math.max(1, o.f1), t0 + dur);
   g.gain.setValueAtTime(0.0001, t0);
-  g.gain.exponentialRampToValueAtTime(o.vol || 0.15, t0 + (o.attack || 0.015));
+  g.gain.exponentialRampToValueAtTime((o.vol || 0.15) * sfxMaster(), t0 + (o.attack || 0.015));
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   osc.connect(g); g.connect(actx.destination);
   osc.start(t0); osc.stop(t0 + dur + 0.05);
@@ -3883,7 +4397,7 @@ function sfxNoise(o) {
   f.type = o.ftype || 'lowpass'; f.frequency.value = o.freq || 400; f.Q.value = o.q || 0.8;
   const g = actx.createGain();
   g.gain.setValueAtTime(0.0001, t0);
-  g.gain.exponentialRampToValueAtTime(o.vol || 0.2, t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime((o.vol || 0.2) * sfxMaster(), t0 + 0.012);
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
   src.connect(f); f.connect(g); g.connect(actx.destination);
   src.start(t0); src.stop(t0 + dur + 0.05);
@@ -3977,7 +4491,7 @@ function sirenStart() {
   lfo.connect(lfoGain); lfoGain.connect(osc.frequency);
   osc.connect(g); g.connect(actx.destination);
   osc.start(); lfo.start();
-  g.gain.exponentialRampToValueAtTime(0.045, actx.currentTime + 0.4);
+  g.gain.exponentialRampToValueAtTime(0.045 * sfxMaster(), actx.currentTime + 0.4);
   sirenNodes = { osc, lfo, g };
   sfxLog.push('siren-start');
 }
@@ -4020,19 +4534,20 @@ function horn() {
   scarePeds();
   ensureAudio();
   /* Phase 6 — the horn is an effect (SET.sfx); the scare still runs
-     with effects off, since it's gameplay, not sound. */
+     with effects off, since it's gameplay, not sound.
+     Sound Phase 1 (2026-12-17) — proper tuk-tuk "poop-poop": two quick
+     blasts, 0.12 s apart, each a soft dual tone (triangle 370 + 466 Hz,
+     F#4+A#4) with a fast attack and a short decay. No more square-wave
+     buzz chord. The ped scare (15 m) is unchanged. */
   if (!SET.sfx || !actx) return;
-  const t = actx.currentTime;
-  /* Task 6 — fuller chord: 392 + 494 + 587 (G4+B4+D5), slightly longer. */
-  for (const f of [392, 494, 587]) {
-    const o = actx.createOscillator(), g = actx.createGain();
-    o.type = 'square'; o.frequency.value = f;
-    g.gain.value = 0.0001; o.connect(g); g.connect(actx.destination);
-    g.gain.exponentialRampToValueAtTime(0.08, t + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
-    o.start(t); o.stop(t + 0.53);
+  const vol = 0.20;
+  let ok = false;
+  for (const at of [0, 0.12]) {
+    for (const f of [370, 466]) {
+      ok = sfxTone({ type: 'triangle', f0: f, at, dur: 0.14, vol }) || ok;
+    }
   }
-  sfxLog.push('horn');
+  if (ok) sfxLog.push('horn');
 }
 $('horn').addEventListener('pointerdown', (e) => { e.preventDefault(); horn(); });
 
@@ -4049,7 +4564,7 @@ function distantHorn() {
     const o = actx.createOscillator(), g = actx.createGain();
     o.type = 'square'; o.frequency.value = f * rand(0.97, 1.03);
     g.gain.value = 0.0001; o.connect(g); g.connect(actx.destination);
-    g.gain.exponentialRampToValueAtTime(0.025, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.025 * sfxMaster(), t + 0.03);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
     o.start(t); o.stop(t + 0.65);
   }
@@ -4057,7 +4572,7 @@ function distantHorn() {
 
 /* ------------------------------------------------------------------ dashboard */
 (function dashboard() {
-  const ids = ['camHeight', 'camDist', 'camFov', 'traffic', 'pedCount', 'peds', 'tod', 'sound', 'sfx', 'fog', 'topSpeed', 'steering', 'musicVol', 'musicOn', 'quality', 'assist'];
+  const ids = ['camHeight', 'camDist', 'camFov', 'traffic', 'pedCount', 'peds', 'tod', 'sound', 'sfx', 'engineVol', 'sfxVol', 'fog', 'topSpeed', 'steering', 'musicVol', 'musicOn', 'quality', 'assist'];
   function paintDiff() {
     document.querySelectorAll('[data-diff]').forEach((b) => b.classList.toggle('on', b.dataset.diff === SET.difficulty));
   }
@@ -4109,6 +4624,7 @@ function distantHorn() {
       if (k === 'fog') applyFog();
       if (k === 'camFov') { camera.fov = SET.camFov; camera.updateProjectionMatrix(); }
       if (k === 'sound' && SET.sound) ensureAudio();
+      if (k === 'engineVol') updateAudio(); /* live: next frame applies it too */
       if (k === 'musicVol' || k === 'musicOn') applyMusic();
       paint();
     });
@@ -4264,12 +4780,25 @@ if (location.hash.indexOf('dev') >= 0) {
   window.__fps = () => fps;
   window.__start = startGame;
   window.__nearestRoad = nearestRoad;
+  window.__nearestNamedSeg = nearestNamedSeg;
+  window.__spawn = SPAWN;
   window.__tuktuk = tuktuk;
   window.__passenger = passenger;
   /* N6 — wallet/garage hooks (test only; no cheat is shipped in the UI).
      Named __profile on purpose: __player is already the position object. */
   window.__profile = PLAYER;
   window.__savePlayer = savePlayer;
+  /* Phase 4 — login/cloud hooks (test only): state, a fake-config setter
+     for the graceful-failure test, and manual init/push/pull. */
+  window.__cloud = {
+    state: () => ({ configured: !!FIREBASE_CONFIG, status: fbStatus, user: fbUser ? (fbUser.email || fbUser.uid) : null, lastSync: fbLastSync, lastErr: fbLastErr, pushes: fbPushCount, pulls: fbPullCount }),
+    setTestConfig: (cfg) => { FIREBASE_CONFIG = cfg; },
+    init: cloudInit,
+    push: () => cloudPush(),
+    pull: () => cloudPull(),
+    signOut: cloudSignOut,
+    paint: paintAuth
+  };
   window.__vehicle = () => vehicle;
   window.__vehDef = vehDef;
   window.__applyVehicle = applyVehicle;
@@ -4288,6 +4817,17 @@ if (location.hash.indexOf('dev') >= 0) {
     sirenStart: sirenStart, sirenStop: sirenStop, sirenOn: () => !!sirenNodes,
     log: sfxLog, clearLog: () => { sfxLog.length = 0; }
   };
+  /* Sound Phase 1 — engine node state (test only): base freq, putt rate,
+     filter cutoff, master gain and the slider value; null before the
+     AudioContext exists. */
+  window.__engine = () => (!actx ? null : {
+    baseHz: Math.round(engOsc.frequency.value * 10) / 10,
+    puttHz: Math.round(engLfo.frequency.value * 10) / 10,
+    cutoffHz: Math.round(engFilter.frequency.value),
+    gain: Math.round(engGain.gain.value * 10000) / 10000,
+    vol: SET.engineVol, sfxVol: SET.sfxVol, on: SET.sound
+  });
+  window.__set = () => SET;
   window.__sirenOn = () => !!sirenNodes;
   window.__lights = { brake: matBrake, indL: matIndL, indR: matIndR };
   window.__police = police;
@@ -4729,9 +5269,66 @@ function drawMinimap(now) {
       if (!started) { mctx.moveTo(p.x, p.z); started = true; }
       else mctx.lineTo(p.x, p.z);
     }
-    mctx.strokeStyle = L.w >= 15 ? 'rgba(150,162,186,.85)' : 'rgba(108,118,140,.7)';
-    mctx.lineWidth = Math.max(2.4, L.w * 0.62);
+    /* Phase 2 — named streets are first-class on the minimap; unnamed /
+       minor lanes are demoted to a faint hairline so they stop cluttering
+       the map. (1,796 of the 1,803 streets are named lanes, so the name
+       alone can't decide prominence — width does: w>=12 major, the rest
+       minor, unnamed faintest of all.) */
+    if (L.w >= 12) {
+      mctx.strokeStyle = L.w >= 15 ? 'rgba(168,180,204,.95)' : 'rgba(150,162,186,.85)';
+      mctx.lineWidth = Math.max(2.4, L.w * 0.62);
+    } else if (L.name) {
+      mctx.strokeStyle = 'rgba(108,118,140,.55)';
+      mctx.lineWidth = 1.6;
+    } else {
+      mctx.strokeStyle = 'rgba(108,118,140,.30)';
+      mctx.lineWidth = 1.0;
+    }
     mctx.stroke();
+  }
+  /* Phase 2 — labels for major named streets only (w >= 15 boulevards):
+     one label per street, at the in-range segment closest to the player,
+     rotated along the street and flipped upright on screen. The
+     parenthetical suffix is stripped ("شارع شكري القوتلي (شارع مدرسة
+     التجارة)" -> "شارع شكري القوتلي"). Max 5 labels, widest first. */
+  {
+    const cands = [], seenNames = new Set();
+    for (const L of LINES) {
+      if (L.w < 15 || !L.name || seenNames.has(L.name)) continue;
+      let best = null, bestD = Infinity;
+      for (let i = 0; i < L.pts.length - 1; i++) {
+        const a = L.pts[i], b = L.pts[i + 1];
+        const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+        if (Math.abs(mx - player.x) > lim || Math.abs(mz - player.z) > lim) continue;
+        const d = Math.hypot(mx - player.x, mz - player.z);
+        if (d < bestD) { bestD = d; best = { x: mx, z: mz, ang: Math.atan2(b.z - a.z, b.x - a.x), w: L.w }; }
+      }
+      if (best) { seenNames.add(L.name); cands.push({ name: L.name, d: bestD, ...best }); }
+    }
+    cands.sort((a, b) => b.w - a.w || a.d - b.d);
+    mctx.font = 'bold ' + (11 / K) + 'px sans-serif';
+    mctx.textAlign = 'center';
+    mctx.textBaseline = 'middle';
+    for (let i = 0; i < Math.min(5, cands.length); i++) {
+      const c = cands[i];
+      const label = c.name.split(' (')[0];
+      let a = c.ang;
+      /* The map itself is rotated by player.ang + PI: keep the label
+         upright on screen by flipping it when the final angle is past 90°. */
+      let sa = player.ang + Math.PI + a;
+      while (sa > Math.PI) sa -= TAU;
+      while (sa < -Math.PI) sa += TAU;
+      if (Math.abs(sa) > Math.PI / 2) a += Math.PI;
+      mctx.save();
+      mctx.translate(c.x, c.z);
+      mctx.rotate(a);
+      mctx.strokeStyle = 'rgba(23,20,32,.9)';
+      mctx.lineWidth = 3 / K;
+      mctx.strokeText(label, 0, 0);
+      mctx.fillStyle = 'rgba(232,228,218,.95)';
+      mctx.fillText(label, 0, 0);
+      mctx.restore();
+    }
   }
   if (routePts.length > 1) {
     mctx.beginPath();

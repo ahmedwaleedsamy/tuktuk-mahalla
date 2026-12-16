@@ -3,7 +3,9 @@
 // Built by tools/build_destinations.py from verified repo sources only
 // (map-pins.md, landmarks-research.md, streets.js POIS) plus Ahmed's
 // own coords (2026-12-16) and one Meta Places listing for ألبان مشعل
-// (see the builder docstring). No Google Maps data, no invented
+// (see the builder docstring). Ahmed's later shop list merges in from
+// tools/ahmed-shops.json automatically — see the format documented
+// there and in NOTES.md (Phase 2). No Google Maps data, no invented
 // coordinates. Entries with verified:false have only approximate (~)
 // coordinates in the research files.
 // Units: lat/lon as given; x/z in game metres (x east / z south,
