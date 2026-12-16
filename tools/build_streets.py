@@ -45,15 +45,22 @@ Output format (unchanged, what game3.js reads):
   const STREETS = [{n, c, p}]  — p = array of polylines, each [[x,z],...] in meters
   const POIS    = [{n, x, z, kind, note}]
 
-Usage: python3 build_streets.py   (run from tools/; writes ../streets.js)
+Usage: python3 build_streets.py [source.json]   (run from tools/; writes ../streets.js)
+  Default source: overpass-corridor.json (Overpass, OSM base 2026-12-15).
+  Phase 2: pass overpass-geofabrik.json for a fresh Geofabrik extract
+  (tools/geofabrik_extract.py) — same format, newer OSM base.
 """
-import json, math, re, unicodedata
+import json, math, re, sys, unicodedata
 from collections import Counter, defaultdict
 
 LAT0, LON0 = 30.9724, 31.1683
 KX, KZ = 95430.0, 110540.0
 BBOX = (30.945, 31.140, 30.985, 31.180)  # minlat, minlon, maxlat, maxlon
 WIDE_BBOX = (30.94, 31.13, 31.00, 31.19)
+# Phase 2 — source file: the Overpass corridor extract by default, or a
+# Geofabrik extract produced by tools/geofabrik_extract.py:
+#   python3 build_streets.py [overpass-corridor.json|overpass-geofabrik.json]
+SRC = sys.argv[1] if len(sys.argv) > 1 else 'overpass-corridor.json'
 # the 33 street names of the old pixel-space streets.js (for the wide-extract
 # recovery step: any of these absent from the corridor data is looked up in
 # the wide extract instead of being dropped)
@@ -159,11 +166,12 @@ def dp(points, tol):
     return rec(points)
 
 def main():
-    with open('overpass-corridor.json') as f:
+    with open(SRC) as f:
         data = json.load(f)
     elements = data['elements']
-    print(f"Overpass ways in: {len(elements)} "
-          f"(OSM base {data.get('osm3s', {}).get('timestamp_osm_base')})")
+    osm_base = (data.get('osm3s', {}) or {}).get('timestamp_osm_base') \
+        or data.get('osm_base') or 'unknown'
+    print(f"Source: {SRC} — {len(elements)} ways (OSM base {osm_base})")
 
     named = defaultdict(list)          # norm name -> list of (display, class, polyline_m)
     unnamed = defaultdict(list)        # class -> list of polylines (metres)
@@ -289,15 +297,24 @@ def main():
     for r in required:
         print(f"  {'OK ' if loose(r) in present_loose else 'MISSING'} {r}")
 
+    if SRC.endswith('overpass-geofabrik.json'):
+        src_line = ('// Source: OpenStreetMap via Geofabrik Egypt extract '
+                    '(download.geofabrik.de), filtered locally with osmium '
+                    f'(tools/geofabrik_extract.py), corridor bbox '
+                    'lat 30.945-30.985, lon 31.140-31.180, OSM base '
+                    + str(osm_base)
+                    + '. Data (c) OpenStreetMap contributors, ODbL.\n')
+    else:
+        src_line = ('// Source: OpenStreetMap via Overpass API, corridor bbox '
+                    'lat 30.945-30.985, lon 31.140-31.180, OSM base '
+                    + str(osm_base)
+                    + '. Data (c) OpenStreetMap contributors, ODbL.\n')
     header = (
         '// streets.js — El Mahalla street network for Toktok El Mahalla.\n'
         '// Units: METRES, x east / z south, origin = El Mahalla centre '
         '(lat 30.9724, lon 31.1683).\n'
-        '// Source: OpenStreetMap via Overpass API, corridor bbox '
-        'lat 30.945-30.985, lon 31.140-31.180, OSM base '
-        + str(data.get('osm3s', {}).get('timestamp_osm_base'))
-        + '. Data (c) OpenStreetMap contributors, ODbL.\n'
-        '// Built by tools/build_streets.py — re-run it to rebuild from a fresh extract.\n'
+        + src_line
+        + '// Built by tools/build_streets.py — re-run it to rebuild from a fresh extract.\n'
         '// Polylines clipped to the corridor bbox and Douglas-Peucker simplified (4 m).\n'
         '// Format: STREETS = [{n: name, c: class, p: [[[x,z],...], ...]}]; '
         'POIS = [{n, x, z, kind, lat, lon, note}].\n'
