@@ -92,6 +92,42 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .pbtn.gas.on{background:rgba(80,190,130,.8)}
 .pbtn.brake.on{background:rgba(200,80,70,.8)}
 
+/* ---------- steering wheel (Phase 10) ---------- */
+/* Circular wheel bottom-left where the ◀ ▶ pads were. Drag left/right to
+   steer; the rim + knob rotate with the drag and spring back on release.
+   touch-action:none so pointer events own the gesture on mobile. */
+#wheel{
+  width:120px;height:120px;border-radius:50%;position:relative;flex:none;
+  touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;
+}
+#wheel.grabbed{cursor:grabbing}
+#wheel-rot{position:absolute;inset:0;border-radius:50%;will-change:transform;transition:transform .18s ease-out}
+#wheel-rot.live{transition:none}
+#wheel-rot::before{
+  content:'';position:absolute;inset:4px;border-radius:50%;
+  border:11px solid rgba(255,255,255,.88);
+  box-shadow:0 6px 18px rgba(0,0,0,.45),inset 0 2px 6px rgba(0,0,0,.35);
+  background:rgba(20,16,26,.35);
+}
+.w-spoke{
+  position:absolute;left:calc(50% - 5px);top:50%;width:10px;height:44px;
+  background:rgba(255,255,255,.85);border-radius:6px;
+  transform-origin:50% 0;box-shadow:0 2px 6px rgba(0,0,0,.4);
+}
+.w-spoke.a{transform:rotate(38deg)}
+.w-spoke.b{transform:rotate(-38deg)}
+#wheel-knob{
+  position:absolute;top:-3px;left:calc(50% - 14px);width:28px;height:28px;border-radius:50%;
+  background:radial-gradient(circle at 35% 30%,#ffe9b0,#f0c04a 60%,#c98f2e);
+  border:2px solid rgba(0,0,0,.35);box-shadow:0 3px 8px rgba(0,0,0,.5);
+}
+#wheel-hub{
+  position:absolute;left:calc(50% - 17px);top:calc(50% - 17px);width:34px;height:34px;border-radius:50%;
+  background:radial-gradient(circle at 35% 30%,#3a3247,#171320 70%);
+  border:2px solid rgba(255,255,255,.35);box-shadow:0 2px 8px rgba(0,0,0,.5);
+}
+#wheel.on #wheel-rot::before{border-color:#ffd479}
+
 /* narrow phones: the two pads overlap below ~438px (left pad ends at 252px,
    right pad starts at W-186px) and the brake covers most of ◀ — shrink the
    pads and tuck the left one next to the horn so they never meet. */
@@ -103,6 +139,12 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   .pbtn.gas{width:70px;height:88px;font-size:15px}
   .pbtn.brake{width:60px;height:60px;font-size:13px}
   #horn{width:56px;height:56px;left:10px;bottom:calc(12px + env(safe-area-inset-bottom))}
+  /* wheel shrinks so it never meets the gas pad (wheel ends 186px, gas starts 244px at 390px) */
+  #wheel{width:104px;height:104px}
+  #wheel-rot::before{border-width:9px}
+  .w-spoke{height:38px}
+  #wheel-knob{width:24px;height:24px;left:calc(50% - 12px)}
+  #wheel-hub{width:30px;height:30px;left:calc(50% - 15px);top:calc(50% - 15px)}
 }
 
 /* ---------- toast ---------- */
@@ -205,7 +247,10 @@ h2{font-size:24px;font-weight:900;margin-bottom:10px}
 @media (min-width:820px){
   .pad.left{left:calc(50% - 330px)}
   .pad.right{right:calc(50% - 330px)}
-  #horn{left:calc(50% - 320px)}
+  /* Phase 10 — horn sits left of the wheel on wide screens: at 50%-320px it
+     overlapped the wheel (and the old ◀ button before it), covering part of
+     the drag area and being itself half unclickable. */
+  #horn{left:calc(50% - 410px)}
   #pause{right:calc(50% - 320px)}
 }
 

@@ -2569,6 +2569,11 @@ const RADIUS = 1.25;
 /* ------------------------------------------------------------------ input */
 const keys = { gas: false, brake: false, left: false, right: false };
 const pointers = new Map();
+/* Phase 10 — steering wheel: analog value in [-1, 1] (0 = centered). The wheel
+   feeds the same turn path as the keys; updatePlayer prefers `steer` while it
+   is non-zero, so assist, indicators and body lean all keep working. */
+let steer = 0;
+let wheelPointer = null, wheelStartX = 0, wheelStartSteer = 0;
 
 function setKey(k, on) { if (k in keys) keys[k] = on; }
 function releaseKey(id) {
@@ -2579,6 +2584,7 @@ function releaseKey(id) {
 function releaseAll() {
   pointers.clear();
   for (const k in keys) keys[k] = false;
+  steer = 0; wheelPointer = null;
   syncPadUI();
 }
 function syncPadUI() {
@@ -2586,6 +2592,7 @@ function syncPadUI() {
     const k = b.dataset.k;
     b.classList.toggle('on', !!(keys[k] || [...pointers.values()].includes(k)));
   });
+  paintWheel();
 }
 document.querySelectorAll('.pbtn').forEach((btn) => {
   const k = btn.dataset.k;
@@ -2605,17 +2612,69 @@ window.addEventListener('pointercancel', (e) => releaseKey(e.pointerId));
 window.addEventListener('blur', releaseAll);
 document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseAll(); if (running) pauseGame(); } });
 
+/* Phase 10 — steering wheel wiring. Drag left/right: the wheel graphic
+   rotates with the drag and springs back to center on release. Pointer
+   capture per pointer id, so steering with one finger while gas/brake is
+   held with another works — releasing the wheel never releases gas/brake
+   and vice versa (gas/brake use the separate `pointers` map). */
+const wheelEl = $('wheel'), wheelRot = $('wheel-rot');
+const WHEEL_TRAVEL = 70; /* px of horizontal drag for full lock */
+const WHEEL_MAXDEG = 140;
+function paintWheel() {
+  const v = wheelPointer !== null ? steer : ((keys.right ? 1 : 0) - (keys.left ? 1 : 0));
+  if (wheelRot) wheelRot.style.transform = `rotate(${v * WHEEL_MAXDEG}deg)`;
+  if (wheelEl) wheelEl.classList.toggle('on', Math.abs(v) > 0.04);
+}
+function setSteer(v) {
+  steer = clamp(v, -1, 1);
+  paintWheel();
+}
+function endWheel(e) {
+  if (e.pointerId !== wheelPointer) return;
+  wheelPointer = null;
+  if (wheelRot) wheelRot.classList.remove('live');
+  if (wheelEl) wheelEl.classList.remove('grabbed');
+  setSteer(0);
+}
+if (wheelEl) {
+  wheelEl.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { wheelEl.setPointerCapture(e.pointerId); } catch (_) {}
+    wheelPointer = e.pointerId;
+    wheelStartX = e.clientX;
+    wheelStartSteer = steer;
+    if (wheelRot) wheelRot.classList.add('live');
+    wheelEl.classList.add('grabbed');
+    ensureAudio();
+  });
+  wheelEl.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== wheelPointer) return;
+    setSteer(wheelStartSteer + (e.clientX - wheelStartX) / WHEEL_TRAVEL);
+  });
+  wheelEl.addEventListener('pointerup', endWheel);
+  wheelEl.addEventListener('pointercancel', endWheel);
+  wheelEl.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+window.addEventListener('pointerup', (e) => endWheel(e));
+window.addEventListener('pointercancel', (e) => endWheel(e));
+
 const KEYMAP = { ArrowUp: 'gas', w: 'gas', W: 'gas', ArrowDown: 'brake', s: 'brake', S: 'brake', ArrowLeft: 'left', a: 'left', A: 'left', ArrowRight: 'right', d: 'right', D: 'right' };
+/* Phase 10 — physical-key fallback (e.code): with an Arabic keyboard layout
+   active, pressing the W key produces 'ص' not 'w', so e.key alone would
+   break WASD for Egyptian users. e.code is layout-independent. */
+const KEYCODE = { KeyW: 'gas', KeyS: 'brake', KeyA: 'left', KeyD: 'right' };
+function keyAction(e) { return KEYMAP[e.key] || KEYCODE[e.code]; }
 window.addEventListener('keydown', (e) => {
-  if (KEYMAP[e.key]) { setKey(KEYMAP[e.key], true); syncPadUI(); ensureAudio(); e.preventDefault(); }
+  const ka = keyAction(e);
+  if (ka) { setKey(ka, true); syncPadUI(); ensureAudio(); e.preventDefault(); }
   if (e.key === ' ') horn();
-  if ((e.key === 'p' || e.key === 'P') && !e.repeat && running) {
+  if ((e.key === 'p' || e.key === 'P' || e.code === 'KeyP') && !e.repeat && running) {
     if (paused) { $('paused').classList.add('hidden'); paused = false; }
     else pauseGame();
     e.preventDefault();
   }
 });
-window.addEventListener('keyup', (e) => { if (KEYMAP[e.key]) { setKey(KEYMAP[e.key], false); syncPadUI(); } });
+window.addEventListener('keyup', (e) => { const ka = keyAction(e); if (ka) { setKey(ka, false); syncPadUI(); } });
 
 /* ------------------------------------------------------------------ physics */
 function obbPush(o) {
@@ -2677,7 +2736,9 @@ function updatePlayer(dt) {
   else player.speed = clamp(player.speed, -3.5, cap);
   if (!onRoad && player.speed > 0) player.speed -= D.offRoadDecel * dt;
 
-  const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+  /* Phase 10 — the steering wheel's analog value wins while it is held;
+     otherwise the binary keys (arrows/WASD) drive the turn exactly as before. */
+  const turn = steer !== 0 ? steer : (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
   /* Phase 5 — minimum steering authority at a standstill: without it, a
      player pressed nose-first against a parked car or a wall can never
      build enough speed to turn away (the push-out cancels forward motion
@@ -4195,6 +4256,7 @@ if (location.hash.indexOf('dev') >= 0) {
   window.__tourStops = TOUR_STOPS;
   window.__compass = () => ({ heading: headingDeg(), nearest: nearestLandmarks(3) });
   window.__keys = keys;
+  window.__steer = () => steer;
   window.__camera = camera;
   window.__scene = scene;
   window.__renderer = renderer;

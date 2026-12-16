@@ -50,8 +50,14 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
 
 <div id="pads">
   <div class="pad left">
-    <button class="pbtn" data-k="left" aria-label="شمال">◀</button>
-    <button class="pbtn" data-k="right" aria-label="يمين">▶</button>
+    <div id="wheel" aria-label="دركسيون">
+      <div id="wheel-rot">
+        <div class="w-spoke a"></div>
+        <div class="w-spoke b"></div>
+        <div id="wheel-knob"></div>
+      </div>
+      <div id="wheel-hub"></div>
+    </div>
   </div>
   <div class="pad right">
     <button class="pbtn gas" data-k="gas" aria-label="بنزين">بنزين</button>
@@ -110,7 +116,8 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
     <p class="lead">شيل الراكب من الشارع ووصّله قبل ما الوقت يخلص، وخد أجرة وبقشيش. خد بالك من المطبات والعربيات الكارو والناس.</p>
     <ul class="how">
       <li><b>يمين الشاشة</b> بنزين وفرامل</li>
-      <li><b>شمال الشاشة</b> يمين وشمال</li>
+      <li><b>الدركسيون</b> على الشمال — اسحبه يمين وشمال</li>
+      <li><b>الكمبيوتر:</b> W بنزين، S فرامل/رجوع، A/D شمال ويمين</li>
       <li><b>البوق</b> بيخلي الناس تبعد</li>
       <li><b>P</b> إيقاف مؤقت</li>
       <li><b>⚙ الإعدادات</b> الكاميرا والعربيات والوقت والصوت</li>
