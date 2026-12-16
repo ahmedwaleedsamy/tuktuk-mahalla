@@ -1314,96 +1314,106 @@ const texPlate = makeTex(256, 80, (g, w, h) => {
 const matPlate = new THREE.MeshBasicMaterial({ map: texPlate });
 
 const tuktuk = new THREE.Group();
-/* --- body shell: black lower skirt, yellow waist band, rear cabin (same footprint) --- */
-tuktuk.add(boxMesh(1.5, 0.5, 2.9, matDark, 0, 0.55, 0));
-tuktuk.add(boxMesh(1.56, 0.34, 2.96, matYellow, 0, 0.86, 0));
-tuktuk.add(boxMesh(1.44, 0.9, 1.62, matYellow, 0, 1.45, -0.52));
-/* cabin side windows + black side stripes */
-tuktuk.add(boxMesh(0.02, 0.5, 1.0, matGlass, -0.73, 1.5, -0.55));
-tuktuk.add(boxMesh(0.02, 0.5, 1.0, matGlass, 0.73, 1.5, -0.55));
-tuktuk.add(boxMesh(0.02, 0.1, 2.9, matDark, -0.79, 1.02, 0));
-tuktuk.add(boxMesh(0.02, 0.1, 2.9, matDark, 0.79, 1.02, 0));
+/* --- P9 slim proportions (Ahmed: the P8 remodel read like a Jeep): the
+   shell is ~0.26 m narrower (1.30 m wide, real-Bajaj width), the roofline
+   is ~0.15 m lower, the cabin sides are OPEN (waist-high panels + big
+   glass, the red bench shows through), and the front wheel sits ahead of
+   the body with fork + fender clearly visible from the side. Same pivot,
+   same collision (RADIUS is a fixed 1.25 m circle), same references
+   (brake/indicator materials, decals, plate, seats) — visual shell only. --- */
+/* body shell: narrower black lower skirt + yellow waist band, front edge
+   pulled back so the front wheel reads ahead of the body */
+tuktuk.add(boxMesh(1.3, 0.5, 2.46, matDark, 0, 0.55, -0.18));
+tuktuk.add(boxMesh(1.36, 0.34, 2.43, matYellow, 0, 0.86, -0.195));
+/* open cabin: waist-high solid side panels + a solid rear lower panel, with
+   big glass above the panels — the cabin is no longer a solid yellow box */
+tuktuk.add(boxMesh(0.06, 0.42, 1.5, matYellow, -0.62, 1.18, -0.55));
+tuktuk.add(boxMesh(0.06, 0.42, 1.5, matYellow, 0.62, 1.18, -0.55));
+tuktuk.add(boxMesh(1.24, 0.4, 0.08, matYellow, 0, 1.0, -1.3));
+tuktuk.add(boxMesh(0.02, 0.5, 1.5, matGlassRear, -0.66, 1.56, -0.55));
+tuktuk.add(boxMesh(0.02, 0.5, 1.5, matGlassRear, 0.66, 1.56, -0.55));
+/* black side stripes along the waist band */
+tuktuk.add(boxMesh(0.02, 0.1, 2.43, matDark, -0.685, 1.02, -0.195));
+tuktuk.add(boxMesh(0.02, 0.1, 2.43, matDark, 0.685, 1.02, -0.195));
 /* side decals (planes face outward, text reads correctly from each side) */
-const decL = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.28), matDecal);
-decL.position.set(-0.795, 0.84, -0.3); decL.rotation.y = -Math.PI / 2; tuktuk.add(decL);
-const decR = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.28), matDecal);
-decR.position.set(0.795, 0.84, -0.3); decR.rotation.y = Math.PI / 2; tuktuk.add(decR);
+const decL = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.26), matDecal);
+decL.position.set(-0.685, 0.84, -0.3); decL.rotation.y = -Math.PI / 2; tuktuk.add(decL);
+const decR = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.26), matDecal);
+decR.position.set(0.685, 0.84, -0.3); decR.rotation.y = Math.PI / 2; tuktuk.add(decR);
 /* P8 — yellow lightning swooshes on the black lower side panels (both sides) */
-const boltL = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.4), matBolt);
-boltL.position.set(-0.76, 0.54, -0.1); boltL.rotation.y = -Math.PI / 2; tuktuk.add(boltL);
-const boltR = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.4), matBolt);
-boltR.position.set(0.76, 0.54, -0.1); boltR.rotation.y = Math.PI / 2; tuktuk.add(boltR);
-/* --- curved canopy (P8 remodel): a real rounded dome, glossy black, with a
-   thin yellow under-rim peeking out as the trim edge, plus a black visor
-   strip bridging the gap over the windshield. Replaces the old flat yellow
-   box segments — the roof is now unmistakably a curved black canopy. --- */
+const boltL = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 0.4), matBolt);
+boltL.position.set(-0.66, 0.54, -0.1); boltL.rotation.y = -Math.PI / 2; tuktuk.add(boltL);
+const boltR = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 0.4), matBolt);
+boltR.position.set(0.66, 0.54, -0.1); boltR.rotation.y = Math.PI / 2; tuktuk.add(boltR);
+/* --- curved canopy (P8 remodel, P9 slimmed + lowered): a real rounded dome,
+   glossy black, with a thin yellow under-rim peeking out as the trim edge,
+   plus a black visor strip bridging the gap over the windshield. --- */
 const canDome = new THREE.Mesh(new THREE.SphereGeometry(0.85, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), matCanopy);
-canDome.scale.set(1, 0.55, 1.35); canDome.position.set(0, 1.9, -0.35); tuktuk.add(canDome);
+canDome.scale.set(0.78, 0.5, 1.3); canDome.position.set(0, 1.8, -0.35); tuktuk.add(canDome);
 const canRim = new THREE.Mesh(new THREE.SphereGeometry(0.87, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), matYellow);
-canRim.scale.set(1, 0.5, 1.33); canRim.position.set(0, 1.86, -0.35); tuktuk.add(canRim);
-tuktuk.add(boxMesh(1.5, 0.05, 0.35, matCanopy, 0, 1.9, 0.55));
+canRim.scale.set(0.8, 0.46, 1.28); canRim.position.set(0, 1.77, -0.35); tuktuk.add(canRim);
+tuktuk.add(boxMesh(1.3, 0.05, 0.35, matCanopy, 0, 1.8, 0.55));
 /* --- driver cockpit: dashboard cowl + seat base --- */
-tuktuk.add(boxMesh(1.34, 0.42, 0.8, matYellow, 0, 1.12, 1.02));
-tuktuk.add(boxMesh(1.2, 0.06, 0.7, matDark, 0, 1.02, -0.7));
+tuktuk.add(boxMesh(1.16, 0.42, 0.8, matYellow, 0, 1.12, 1.02));
+tuktuk.add(boxMesh(1.05, 0.06, 0.7, matDark, 0, 1.02, -0.7));
 /* --- windshield: tinted panel tilted back, framed by dark A-pillars + rails --- */
-const shield = boxMesh(1.24, 0.6, 0.05, matGlass, 0, 1.55, 0.38);
+const shield = boxMesh(1.06, 0.6, 0.05, matGlass, 0, 1.55, 0.38);
 shield.rotation.x = -0.1; tuktuk.add(shield);
-const pilL = boxMesh(0.08, 0.66, 0.08, matDark, -0.64, 1.55, 0.36);
+const pilL = boxMesh(0.08, 0.66, 0.08, matDark, -0.54, 1.55, 0.36);
 pilL.rotation.x = -0.1; tuktuk.add(pilL);
-const pilR = boxMesh(0.08, 0.66, 0.08, matDark, 0.64, 1.55, 0.36);
+const pilR = boxMesh(0.08, 0.66, 0.08, matDark, 0.54, 1.55, 0.36);
 pilR.rotation.x = -0.1; tuktuk.add(pilR);
-const railTop = boxMesh(1.36, 0.08, 0.08, matDark, 0, 1.86, 0.34);
+const railTop = boxMesh(1.16, 0.08, 0.08, matDark, 0, 1.86, 0.34);
 railTop.rotation.x = -0.1; tuktuk.add(railTop);
-tuktuk.add(boxMesh(1.36, 0.08, 0.1, matDark, 0, 1.24, 0.41));
+tuktuk.add(boxMesh(1.16, 0.08, 0.1, matDark, 0, 1.24, 0.41));
 /* --- handlebar with grips + stem --- */
-tuktuk.add(cylMesh(0.035, 1.0, matChrome, 0, 1.32, 0.62, 0, 0, Math.PI / 2));
-tuktuk.add(cylMesh(0.05, 0.2, matDark, -0.45, 1.32, 0.62, 0, 0, Math.PI / 2));
-tuktuk.add(cylMesh(0.05, 0.2, matDark, 0.45, 1.32, 0.62, 0, 0, Math.PI / 2));
+tuktuk.add(cylMesh(0.035, 0.84, matChrome, 0, 1.32, 0.62, 0, 0, Math.PI / 2));
+tuktuk.add(cylMesh(0.05, 0.2, matDark, -0.37, 1.32, 0.62, 0, 0, Math.PI / 2));
+tuktuk.add(cylMesh(0.05, 0.2, matDark, 0.37, 1.32, 0.62, 0, 0, Math.PI / 2));
 tuktuk.add(cylMesh(0.04, 0.3, matChrome, 0, 1.18, 0.6, 0.25));
 tuktuk.add(boxMesh(0.12, 0.08, 0.12, matDark, 0, 1.32, 0.62));
-/* --- front fork (twin chrome legs, raked) + two-piece front fender --- */
-tuktuk.add(cylMesh(0.045, 0.76, matChrome, -0.09, 0.68, 1.08, -0.28));
-tuktuk.add(cylMesh(0.045, 0.76, matChrome, 0.09, 0.68, 1.08, -0.28));
-const fenF = boxMesh(0.5, 0.06, 0.5, matDark, 0, 0.7, 1.38);
+/* --- front fork (twin chrome legs, raked) + two-piece front fender, now
+   ahead of the body so the single front wheel reads clearly from the side --- */
+tuktuk.add(cylMesh(0.045, 0.76, matChrome, -0.09, 0.68, 1.3, -0.28));
+tuktuk.add(cylMesh(0.045, 0.76, matChrome, 0.09, 0.68, 1.3, -0.28));
+const fenF = boxMesh(0.46, 0.06, 0.5, matDark, 0, 0.7, 1.56);
 fenF.rotation.x = -0.4; tuktuk.add(fenF);
-const fenR = boxMesh(0.5, 0.06, 0.45, matDark, 0, 0.7, 1.0);
+const fenR = boxMesh(0.46, 0.06, 0.45, matDark, 0, 0.7, 1.22);
 fenR.rotation.x = 0.35; tuktuk.add(fenR);
 /* --- sloped front apron: nose + grille + single round headlamp + indicators --- */
-tuktuk.add(boxMesh(1.5, 0.16, 0.3, matDark, 0, 0.5, 1.5));
-const nose = boxMesh(1.2, 0.42, 0.5, matYellow, 0, 0.86, 1.36);
+tuktuk.add(boxMesh(1.3, 0.16, 0.3, matDark, 0, 0.56, 1.5));
+const nose = boxMesh(1.02, 0.42, 0.5, matYellow, 0, 0.86, 1.36);
 nose.rotation.x = -0.18; tuktuk.add(nose);
-tuktuk.add(boxMesh(1.56, 0.1, 0.34, matDark, 0, 1.02, 1.44));
-const grille = boxMesh(0.72, 0.24, 0.06, matDark, 0, 0.92, 1.58);
+tuktuk.add(boxMesh(1.34, 0.1, 0.34, matDark, 0, 1.02, 1.44));
+const grille = boxMesh(0.62, 0.24, 0.06, matDark, 0, 0.92, 1.58);
 grille.rotation.x = -0.18; tuktuk.add(grille);
-const slat1 = boxMesh(0.62, 0.035, 0.02, matChrome, 0, 0.88, 1.615);
+const slat1 = boxMesh(0.54, 0.035, 0.02, matChrome, 0, 0.88, 1.615);
 slat1.rotation.x = -0.18; tuktuk.add(slat1);
-const slat2 = boxMesh(0.62, 0.035, 0.02, matChrome, 0, 0.97, 1.615);
+const slat2 = boxMesh(0.54, 0.035, 0.02, matChrome, 0, 0.97, 1.615);
 slat2.rotation.x = -0.18; tuktuk.add(slat2);
-tuktuk.add(boxMesh(0.34, 0.2, 0.18, matYellow, 0, 1.16, 1.47));
+tuktuk.add(boxMesh(0.3, 0.2, 0.18, matYellow, 0, 1.16, 1.47));
 tuktuk.add(cylMesh(0.15, 0.07, matChrome, 0, 1.2, 1.58, Math.PI / 2));
 const headlamp = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 10), matHead);
 headlamp.position.set(0, 1.2, 1.62); tuktuk.add(headlamp);
 const indL = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), matIndL);
-indL.position.set(-0.52, 1.02, 1.6); tuktuk.add(indL);
+indL.position.set(-0.44, 1.02, 1.6); tuktuk.add(indL);
 const indR = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 8), matIndR);
-indR.position.set(0.52, 1.02, 1.6); tuktuk.add(indR);
+indR.position.set(0.44, 1.02, 1.6); tuktuk.add(indR);
 /* --- rear bench seat + backrest + rear window + tail lights + plate --- */
-tuktuk.add(boxMesh(1.14, 0.5, 1.1, matSeat, 0, 1.05, -0.85));
-tuktuk.add(boxMesh(1.14, 0.08, 1.1, matSeatBack, 0, 1.32, -0.85));
-tuktuk.add(boxMesh(1.14, 0.42, 0.12, matSeatBack, 0, 1.5, -1.22));
-/* Phase 4 — rear window rebuilt as a real frame: dark pillars + rails, the
-   red bench back visible through tinted glass (the cabin shell is one solid
-   box, so the bench silhouette sits just behind the glass where the real
-   seat back is), and a chrome grab rail under the window. */
-tuktuk.add(boxMesh(0.14, 0.72, 0.08, matDark, -0.53, 1.42, -1.37));
-tuktuk.add(boxMesh(0.14, 0.72, 0.08, matDark, 0.53, 1.42, -1.37));
-tuktuk.add(boxMesh(1.2, 0.1, 0.08, matDark, 0, 1.73, -1.37));
-tuktuk.add(boxMesh(1.2, 0.1, 0.08, matDark, 0, 1.11, -1.37));
-tuktuk.add(boxMesh(0.92, 0.5, 0.04, matSeat, 0, 1.42, -1.345));
-const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.52, 0.04), matGlassRear);
+tuktuk.add(boxMesh(1.0, 0.5, 1.1, matSeat, 0, 1.05, -0.85));
+tuktuk.add(boxMesh(1.0, 0.08, 1.1, matSeatBack, 0, 1.32, -0.85));
+tuktuk.add(boxMesh(1.0, 0.42, 0.12, matSeatBack, 0, 1.5, -1.22));
+/* rear window frame: dark pillars + rails, the red bench back visible
+   through tinted glass, and a chrome grab rail under the window. */
+tuktuk.add(boxMesh(0.14, 0.72, 0.08, matDark, -0.46, 1.42, -1.37));
+tuktuk.add(boxMesh(0.14, 0.72, 0.08, matDark, 0.46, 1.42, -1.37));
+tuktuk.add(boxMesh(1.06, 0.1, 0.08, matDark, 0, 1.73, -1.37));
+tuktuk.add(boxMesh(1.06, 0.1, 0.08, matDark, 0, 1.11, -1.37));
+tuktuk.add(boxMesh(0.8, 0.5, 0.04, matSeat, 0, 1.42, -1.345));
+const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.52, 0.04), matGlassRear);
 rearGlass.position.set(0, 1.42, -1.38); tuktuk.add(rearGlass);
-tuktuk.add(boxMesh(1.16, 0.08, 0.1, matDark, 0, 1.82, -1.32));
-tuktuk.add(boxMesh(1.1, 0.05, 0.05, matChrome, 0, 1.04, -1.37));
+tuktuk.add(boxMesh(1.02, 0.08, 0.1, matDark, 0, 1.82, -1.32));
+tuktuk.add(boxMesh(1.02, 0.05, 0.05, matChrome, 0, 1.04, -1.37));
 /* P8 — round tail lights (chrome ring + red lens, wired to matBrake so they
    still glow when braking) instead of the old flat boxes. */
 function roundTail(x) {
@@ -1412,43 +1422,43 @@ function roundTail(x) {
   const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 0.06, 14), matBrake);
   lens.rotation.x = Math.PI / 2; lens.position.set(x, 0.9, -1.475); tuktuk.add(lens);
 }
-roundTail(-0.52); roundTail(0.52);
+roundTail(-0.44); roundTail(0.44);
 /* rear indicators (Phase 2): small amber lenses beside the tail lights, wired
    to the same left/right materials as the front indicators */
-const indRearL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.06), matIndL); indRearL.position.set(-0.72, 0.9, -1.47); tuktuk.add(indRearL);
-const indRearR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.06), matIndR); indRearR.position.set(0.72, 0.9, -1.47); tuktuk.add(indRearR);
-tuktuk.add(boxMesh(1.4, 0.14, 0.16, matDark, 0, 0.42, -1.48));
-/* Phase 4 — black lower rear panel so the black/yellow split reads from
-   behind, + textured number plate + mudflaps behind the rear wheels. */
-tuktuk.add(boxMesh(1.5, 0.5, 0.06, matDark, 0, 0.6, -1.48));
+const indRearL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.06), matIndL); indRearL.position.set(-0.6, 0.9, -1.47); tuktuk.add(indRearL);
+const indRearR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.06), matIndR); indRearR.position.set(0.6, 0.9, -1.47); tuktuk.add(indRearR);
+tuktuk.add(boxMesh(1.3, 0.14, 0.16, matDark, 0, 0.42, -1.48));
+/* black lower rear panel so the black/yellow split reads from behind, +
+   textured number plate + mudflaps behind the rear wheels. */
+tuktuk.add(boxMesh(1.3, 0.5, 0.06, matDark, 0, 0.6, -1.48));
 /* P8 — "TOKTUK — المحلة" tailgate decal between the tail lights, + angular
    yellow trim slashes on the black lower rear panel. */
 const rearDecal = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.18), matRearDecal);
 rearDecal.position.set(0, 0.88, -1.495); rearDecal.rotation.y = Math.PI; tuktuk.add(rearDecal);
-const trimL = boxMesh(0.45, 0.05, 0.02, matYellow, -0.5, 0.6, -1.52);
+const trimL = boxMesh(0.45, 0.05, 0.02, matYellow, -0.44, 0.6, -1.52);
 trimL.rotation.z = 0.6; tuktuk.add(trimL);
-const trimR = boxMesh(0.45, 0.05, 0.02, matYellow, 0.5, 0.6, -1.52);
+const trimR = boxMesh(0.45, 0.05, 0.02, matYellow, 0.44, 0.6, -1.52);
 trimR.rotation.z = -0.6; tuktuk.add(trimR);
 const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.15), matPlate);
 plate.position.set(0, 0.66, -1.53); plate.rotation.y = Math.PI; tuktuk.add(plate);
-tuktuk.add(boxMesh(0.34, 0.26, 0.03, matDark, -0.7, 0.3, -1.32));
-tuktuk.add(boxMesh(0.34, 0.26, 0.03, matDark, 0.7, 0.3, -1.32));
+tuktuk.add(boxMesh(0.34, 0.26, 0.03, matDark, -0.6, 0.3, -1.32));
+tuktuk.add(boxMesh(0.34, 0.26, 0.03, matDark, 0.6, 0.3, -1.32));
 /* --- mirrors on stalks (chrome heads) --- */
-const stalkL = boxMesh(0.05, 0.05, 0.4, matDark, -0.82, 1.66, 0.48);
+const stalkL = boxMesh(0.05, 0.05, 0.4, matDark, -0.7, 1.66, 0.48);
 stalkL.rotation.y = -0.75; tuktuk.add(stalkL);
-const stalkR = boxMesh(0.05, 0.05, 0.4, matDark, 0.82, 1.66, 0.48);
+const stalkR = boxMesh(0.05, 0.05, 0.4, matDark, 0.7, 1.66, 0.48);
 stalkR.rotation.y = 0.75; tuktuk.add(stalkR);
-tuktuk.add(boxMesh(0.06, 0.16, 0.22, matChrome, -0.95, 1.66, 0.62));
-tuktuk.add(boxMesh(0.06, 0.16, 0.22, matChrome, 0.95, 1.66, 0.62));
+tuktuk.add(boxMesh(0.06, 0.16, 0.22, matChrome, -0.83, 1.66, 0.62));
+tuktuk.add(boxMesh(0.06, 0.16, 0.22, matChrome, 0.83, 1.66, 0.62));
 /* --- exhaust: pipe + muffler + chrome tip --- */
 const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.34, 6), matDark);
-pipe.rotation.x = Math.PI / 2; pipe.position.set(0.5, 0.45, -1.42); tuktuk.add(pipe);
-tuktuk.add(cylMesh(0.09, 0.4, matDark, 0.5, 0.42, -1.3, Math.PI / 2));
-tuktuk.add(cylMesh(0.055, 0.12, matChrome, 0.5, 0.42, -1.58, Math.PI / 2));
-/* --- wheels (same centres / radii as before) --- */
-const wF = makeWheel(0.33, 0.22); wF.position.set(0, 0.33, 1.18); wF.userData.vehWheel = 'F'; tuktuk.add(wF);
-const wL = makeWheel(0.34, 0.24); wL.position.set(-0.7, 0.34, -0.95); wL.userData.vehWheel = 'L'; tuktuk.add(wL);
-const wR = makeWheel(0.34, 0.24); wR.position.set(0.7, 0.34, -0.95); wR.userData.vehWheel = 'R'; tuktuk.add(wR);
+pipe.rotation.x = Math.PI / 2; pipe.position.set(0.44, 0.45, -1.42); tuktuk.add(pipe);
+tuktuk.add(cylMesh(0.09, 0.4, matDark, 0.44, 0.42, -1.3, Math.PI / 2));
+tuktuk.add(cylMesh(0.055, 0.12, matChrome, 0.44, 0.42, -1.58, Math.PI / 2));
+/* --- wheels (front moved forward so it reads ahead of the body; same radii) --- */
+const wF = makeWheel(0.33, 0.22); wF.position.set(0, 0.33, 1.38); wF.userData.vehWheel = 'F'; tuktuk.add(wF);
+const wL = makeWheel(0.34, 0.24); wL.position.set(-0.62, 0.34, -0.95); wL.userData.vehWheel = 'L'; tuktuk.add(wL);
+const wR = makeWheel(0.34, 0.24); wR.position.set(0.62, 0.34, -0.95); wR.userData.vehWheel = 'R'; tuktuk.add(wR);
 /* --- driver: galabeya shirt, arms to the handlebar, face + flat cap --- */
 const driver = new THREE.Group();
 driver.add(boxMesh(0.42, 0.52, 0.3, matShirt, 0, 0, 0));
@@ -2237,7 +2247,9 @@ const LM = {
   canopy: new THREE.MeshStandardMaterial({ color: 0x7a8894, roughness: 0.6, metalness: 0.3 }),
   stand: new THREE.MeshStandardMaterial({ color: 0xb8b0a0, roughness: 0.95 }),
   pitch: new THREE.MeshStandardMaterial({ color: 0x3d7a44, roughness: 1 }),
-  deck: new THREE.MeshStandardMaterial({ color: 0x8a8d92, roughness: 0.8 })
+  deck: new THREE.MeshStandardMaterial({ color: 0x8a8d92, roughness: 0.8 }),
+  glowWarm: new THREE.MeshBasicMaterial({ color: 0xffd27a }),
+  glowWhite: new THREE.MeshBasicMaterial({ color: 0xfff6d8 })
 };
 function lmTextTex(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -2258,25 +2270,38 @@ scene.add(boxMesh(64, 2, 40, LM.concrete, 21.8, 1, -603.2));
 scene.add(boxMesh(60, 14, 36, LM.glass, 21.8, 7, -603.2));
 scene.add(boxMesh(62, 1, 38, LM.concrete, 21.8, 14.5, -603.2));
 for (const tx of [-0.2, 21.8, 43.8]) scene.add(boxMesh(16, 30, 16, LM.white, tx, 15, -633.2));
-lmSignPlane(26, 6.5, lmTextTex(512, 128, (g, w, h) => {
+lmSignPlane(32, 7.5, lmTextTex(512, 128, (g, w, h) => {
   g.fillStyle = '#0a1f4d'; g.fillRect(0, 0, w, h);
   g.fillStyle = '#ff7a1a'; g.font = 'bold 92px sans-serif'; g.textAlign = 'left'; g.fillText('S', 18, 96);
   g.fillStyle = '#ffffff'; g.font = 'bold 58px sans-serif'; g.textAlign = 'right'; g.fillText('شيشيني مول', w - 18, 62);
   g.fillStyle = '#c8c8d8'; g.font = 'bold 22px sans-serif'; g.fillText('SHISHIENY MALL', w - 18, 104);
-}), 21.8, 12, -603.2 + 18.3, 0);
+}), 21.8, 11.5, -603.2 + 18.3, 0);
 lmObb(21.8, -618, 32, 40, 0, 30);
+/* P9 — illuminated pylon sign at the mall forecourt + glow strip on the
+   podium top edge, so the mall reads from far down the street at dusk */
+scene.add(boxMesh(1.5, 20, 1.5, LM.steel, 50, 10, -582));
+scene.add(boxMesh(8, 4.5, 1, LM.steel, 50, 21, -582));
+lmSignPlane(7.5, 2, lmTextTex(512, 128, (g, w, h) => {
+  g.fillStyle = '#0a1f4d'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#ff7a1a'; g.font = 'bold 92px sans-serif'; g.textAlign = 'left'; g.fillText('S', 18, 96);
+  g.fillStyle = '#ffffff'; g.font = 'bold 58px sans-serif'; g.textAlign = 'right'; g.fillText('شيشيني مول', w - 18, 62);
+  g.fillStyle = '#c8c8d8'; g.font = 'bold 22px sans-serif'; g.fillText('SHISHIENY MALL', w - 18, 104);
+}), 50, 21, -581.4, 0);
+scene.add(boxMesh(62, 0.18, 0.1, LM.glowWarm, 21.8, 14.5, -584.1));
 
 /* 2 — محطة القطار: elevated platform + iconic white sign on two poles (hall facade NOT modelled) */
 scene.add(boxMesh(44, 1.2, 10, LM.concrete, 66.8, 0.6, 375.8));
 scene.add(boxMesh(44, 0.8, 0.6, LM.white, 66.8, 1.6, 375.8 + 4.7));
 scene.add(boxMesh(6, 3, 4, LM.white, 66.8 + 14, 2.7, 375.8 - 2));
-scene.add(cylMesh(0.12, 6, LM.steel, 66.8 - 4, 4.2, 375.8 - 3));
-scene.add(cylMesh(0.12, 6, LM.steel, 66.8 + 4, 4.2, 375.8 - 3));
-lmSignPlane(11, 3.4, lmTextTex(512, 160, (g, w, h) => {
+scene.add(cylMesh(0.12, 9, LM.steel, 66.8 - 4, 5.7, 375.8 - 3));
+scene.add(cylMesh(0.12, 9, LM.steel, 66.8 + 4, 5.7, 375.8 - 3));
+lmSignPlane(14, 4.3, lmTextTex(512, 160, (g, w, h) => {
   g.fillStyle = '#f4f4f4'; g.fillRect(0, 0, w, h);
   g.fillStyle = '#1f4fa0'; g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; g.fillText('المحلة الكبرى', w / 2, 82);
   g.font = 'bold 36px sans-serif'; g.fillText('ELMEHALA ALKOBRA', w / 2, 132);
-}), 66.8, 7.5, 375.8 - 3, 0);
+}), 66.8, 7.8, 375.8 - 3, 0);
+/* P9 — glow strip under the station sign so it reads at dusk */
+scene.add(boxMesh(14, 0.15, 0.15, LM.glowWarm, 66.8, 5.5, 375.8 - 2.9));
 lmObb(66.8, 375.8, 22, 5, 0, 2);
 
 /* 3 — الموقف الجديد: flat yard + 6 microbus canopies + 2 bus canopies + admin block + gate + small mosque */
@@ -2294,6 +2319,13 @@ lmObb(-2025.1, 1801.0, 12, 5, 0, 5);
 scene.add(boxMesh(1.5, 6, 1.5, LM.concrete, -1937, 3, 1739.0 - 6));
 scene.add(boxMesh(1.5, 6, 1.5, LM.concrete, -1937, 3, 1739.0 + 6));
 scene.add(boxMesh(1.5, 1, 13.5, LM.concrete, -1937, 6.2, 1739.0));
+/* P9 — gate sign + glow strips on the canopy edges so the terminal reads at dusk */
+lmSignPlane(8, 1.5, lmTextTex(512, 96, (g, w, h) => {
+  g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#ffffff'; g.font = 'bold 52px sans-serif'; g.textAlign = 'center'; g.fillText('الموقف الجديد', w / 2, 62);
+  g.fillStyle = '#ffd479'; g.font = 'bold 22px sans-serif'; g.fillText('NEW STATION', w / 2, 86);
+}), -1936.2, 6.2, 1739.0, Math.PI / 2);
+for (const cz of [1695.3, 1725.3]) scene.add(boxMesh(72, 0.14, 0.14, LM.glowWarm, -2025.1, 4.35, cz + 4.9));
 lmObb(-1937, 1739.0 - 6, 1, 1, 0, 6); lmObb(-1937, 1739.0 + 6, 1, 1, 0, 6);
 scene.add(boxMesh(8, 4, 8, LM.white, -2097, 2, 1790.3));
 const lmMosqDome = new THREE.Mesh(new THREE.SphereGeometry(2.5, 14, 8, 0, TAU, 0, Math.PI / 2), LM.domeBlue);
@@ -2315,6 +2347,7 @@ const lmShamiFin = new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 8), LM.gold
 lmShamiFin.position.set(1182.1, 21.4, -1151.0); scene.add(lmShamiFin);
 scene.add(boxMesh(3.4, 22, 3.4, LM.stone, 1182.1 + 24, 11, -1151.0 - 8)); // square minaret shaft
 scene.add(boxMesh(4.8, 0.6, 4.8, LM.stone, 1182.1 + 24, 22, -1151.0 - 8)); // minaret balcony slab
+scene.add(boxMesh(5.0, 0.15, 5.0, LM.glowWarm, 1182.1 + 24, 22.4, -1151.0 - 8)); // P9 lit band over the balcony
 scene.add(boxMesh(2.4, 5, 2.4, LM.stone, 1182.1 + 24, 24.8, -1151.0 - 8)); // upper shaft
 const lmShamiTop = new THREE.Mesh(new THREE.SphereGeometry(1.6, 12, 8, 0, TAU, 0, Math.PI / 2), LM.domeGrey);
 lmShamiTop.position.set(1182.1 + 24, 27.3, -1151.0 - 8); scene.add(lmShamiTop);
@@ -2339,6 +2372,9 @@ scene.add(boxMesh(6, 12, 6, LM.stone, -573, 6, -98));
 scene.add(cylMesh(2, 16, LM.stone, -573, 20, -98));
 scene.add(cylMesh(3, 0.7, LM.stone, -573, 22, -98));
 scene.add(cylMesh(3, 0.7, LM.stone, -573, 27, -98));
+/* P9 — lit rims over the minaret balconies */
+scene.add(cylMesh(3.1, 0.15, LM.glowWarm, -573, 22.4, -98));
+scene.add(cylMesh(3.1, 0.15, LM.glowWarm, -573, 27.4, -98));
 const lmMetTop = new THREE.Mesh(new THREE.ConeGeometry(2.4, 5, 8), LM.roofDark);
 lmMetTop.position.set(-573, 30.5, -98); scene.add(lmMetTop);
 lmObb(-543.0, -73.0, 37, 35, 0, 10);
@@ -2355,12 +2391,21 @@ scene.add(boxMesh(14, 0.5, 76, LM.blue, 420 + 67, 12.2, 1320));
 scene.add(boxMesh(14, 0.5, 76, LM.blue, 420 - 67, 12.2, 1320));
 for (const [fx, fz] of [[-75, -55], [75, -55], [-75, 55], [75, 55]]) {
   scene.add(cylMesh(0.3, 28, LM.steel, 420 + fx, 14, 1320 + fz));
-  scene.add(boxMesh(6, 2, 1, LM.white, 420 + fx, 28, 1320 + fz));
+  scene.add(boxMesh(6, 2, 1, LM.glowWhite, 420 + fx, 28, 1320 + fz)); // P9 lit floodlight heads
 }
 for (const tx of [350, 395, 440, 485]) {
   const tower = new THREE.Mesh(new THREE.CylinderGeometry(8, 12, 55, 14), LM.concrete);
   tower.position.set(tx, 27.5, 1415); scene.add(tower);
 }
+/* P9 — scoreboard on the south stand so the stadium reads as a stadium */
+scene.add(boxMesh(1, 4, 1, LM.steel, 420 - 9, 14, 1375));
+scene.add(boxMesh(1, 4, 1, LM.steel, 420 + 9, 14, 1375));
+scene.add(boxMesh(20, 8, 1, LM.roofDark, 420, 17, 1375));
+lmSignPlane(18, 6, lmTextTex(512, 160, (g, w, h) => {
+  g.fillStyle = '#101418'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#ffd479'; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.fillText('غزل المحلة', w / 2, 76);
+  g.fillStyle = '#ffffff'; g.font = 'bold 30px sans-serif'; g.fillText('GHAZL EL MAHALLA', w / 2, 124);
+}), 420, 17, 1375.6, 0);
 lmObb(420, 1320, 75, 55, 0, 12);
 
 /* 7 — برج الساعة: tall slender tan tower ~90 m, 4 clock faces, dark pointed roof, reddish base */
@@ -2379,6 +2424,11 @@ lmSignPlane(5, 5, lmClockTex, 353.1, 66, 1260.2 + 3.6, 0);
 lmSignPlane(5, 5, lmClockTex, 353.1, 66, 1260.2 - 3.6, Math.PI);
 lmSignPlane(5, 5, lmClockTex, 353.1 + 3.6, 66, 1260.2, Math.PI / 2);
 lmSignPlane(5, 5, lmClockTex, 353.1 - 3.6, 66, 1260.2, -Math.PI / 2);
+/* P9 — glowing halos behind the clock faces so the tower reads at dusk */
+scene.add(cylMesh(2.9, 0.08, LM.glowWhite, 353.1, 66, 1260.2 + 3.55, Math.PI / 2));
+scene.add(cylMesh(2.9, 0.08, LM.glowWhite, 353.1, 66, 1260.2 - 3.55, Math.PI / 2));
+scene.add(cylMesh(2.9, 0.08, LM.glowWhite, 353.1 + 3.55, 66, 1260.2, 0, 0, Math.PI / 2));
+scene.add(cylMesh(2.9, 0.08, LM.glowWhite, 353.1 - 3.55, 66, 1260.2, 0, 0, Math.PI / 2));
 const lmClockRoof = new THREE.Mesh(new THREE.ConeGeometry(5.6, 12, 4), LM.roofDark);
 lmClockRoof.position.set(353.1, 76, 1260.2); lmClockRoof.rotation.y = Math.PI / 4; scene.add(lmClockRoof);
 lmObb(353.1, 1260.2, 6, 6, 0, 8);
@@ -2392,6 +2442,11 @@ for (const [bx, bz] of [[154.9, 165], [264.9, 165], [154.9, 255], [264.9, 255]])
   scene.add(boxMesh(20, 14, 14, LM.white, bx, 7, bz));
   lmObb(bx, bz, 10, 7, 0, 14);
 }
+/* P9 — two lamp posts so the square reads at dusk */
+for (const [lx, lz] of [[180, 190], [240, 230]]) {
+  scene.add(cylMesh(0.12, 5, LM.steel, lx, 2.5, lz));
+  scene.add(boxMesh(0.8, 0.4, 0.8, LM.glowWarm, lx, 5.2, lz));
+}
 
 /* 9 — ميدان الشون + Reza Hafez flyover: elevated deck on red-white-black banded pillars (road under stays drivable) */
 scene.add(boxMesh(14.5, 1.2, 180, LM.deck, -524.9, 8, 851.2));
@@ -2400,11 +2455,20 @@ for (const pz of [851.2 - 72, 851.2 - 36, 851.2, 851.2 + 36, 851.2 + 72]) {
   scene.add(cylMesh(1.3, 2.6, new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.8 }), -524.9, 3.9, pz, 0, 0, 0, 12));
   scene.add(cylMesh(1.3, 2.6, new THREE.MeshStandardMaterial({ color: 0x1c1c1c, roughness: 0.8 }), -524.9, 6.5, pz, 0, 0, 0, 12));
 }
+/* P9 — light strips along both deck edges */
+scene.add(boxMesh(0.3, 0.2, 180, LM.glowWarm, -524.9 - 7.1, 8.7, 851.2));
+scene.add(boxMesh(0.3, 0.2, 180, LM.glowWarm, -524.9 + 7.1, 8.7, 851.2));
 
 /* 10 — محطة منشية البكري (APPROXIMATE coords): small run-down halt, low platform + basic shelter */
 scene.add(boxMesh(30, 1, 6, LM.concrete, -1488.7, 0.5, 2398.7));
 for (const [px, pz] of [[-3, -1.5], [3, -1.5], [-3, 1.5], [3, 1.5]]) scene.add(cylMesh(0.1, 2.6, LM.steel, -1488.7 + px, 1.3, 2398.7 + pz));
 scene.add(boxMesh(8, 0.3, 4, LM.steel, -1488.7, 2.7, 2398.7));
+/* P9 — station sign hanging under the shelter roof */
+lmSignPlane(8, 1.6, lmTextTex(512, 96, (g, w, h) => {
+  g.fillStyle = '#f4f4f4'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#1f4fa0'; g.font = 'bold 56px sans-serif'; g.textAlign = 'center'; g.fillText('منشية البكري', w / 2, 62);
+  g.fillStyle = '#7a7a7a'; g.font = 'bold 22px sans-serif'; g.fillText('MANSHEYET EL BAKRY', w / 2, 86);
+}), -1488.7, 1.9, 2398.7 - 2.2, 0);
 lmObb(-1488.7, 2398.7, 15, 3, 0, 2);
 
 /* 11 — ألبان مشعل (ground floor) + ديدوسيا (upper floors): ONE building,
@@ -2419,18 +2483,19 @@ scene.add(boxMesh(15, 1.0, 0.35, LM.blue, 315.5, 3.1, -529.95)); // shop fascia 
 scene.add(boxMesh(2.0, 2.6, 0.15, LM.roofDark, 315.5, 1.3, -530.0)); // shop door
 for (const wx of [311.5, 319.5]) scene.add(boxMesh(3.2, 2.0, 0.15, LM.glass, wx, 1.4, -530.0)); // shop windows
 scene.add(boxMesh(15.5, 0.18, 1.3, LM.brick, 315.5, 4.05, -529.55)); // shop awning
+scene.add(boxMesh(15, 0.15, 0.15, LM.glowWarm, 315.5, 3.85, -529.5)); // P9 lit strip under the awning
 for (const wx of [310, 313.5, 317.5, 321]) scene.add(boxMesh(2.2, 1.6, 0.15, LM.glass, wx, 5.2, -530.0)); // 1st-floor windows
 for (const wx of [310, 321]) scene.add(boxMesh(2.2, 1.6, 0.15, LM.glass, wx, 8.3, -530.0)); // 2nd-floor outer windows
 scene.add(boxMesh(7, 0.25, 1.0, LM.concrete, 315.5, 6.7, -529.7)); // workspace balcony slab
 scene.add(cylMesh(0.9, 1.6, LM.steel, 312, 10.9, -538)); // roof water tank
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 319, 10.3, -534)); // roof AC unit
 for (const cx of [313.6, 317.4]) scene.add(cylMesh(0.35, 0.9, LM.white, cx, 0.45, -529.3)); // milk churns by the door
-lmSignPlane(10, 1.6, lmTextTex(512, 96, (g, w, h) => {
+lmSignPlane(11, 1.8, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
   g.fillStyle = '#ffffff'; g.font = 'bold 56px sans-serif'; g.textAlign = 'center'; g.fillText('ألبان مشعل', w / 2, 60);
   g.fillStyle = '#ffd479'; g.font = 'bold 22px sans-serif'; g.fillText('ALBAN MISHAAL • DAIRY', w / 2, 86);
 }), 315.5, 3.1, -529.6, 0);
-lmSignPlane(9, 1.8, lmTextTex(512, 96, (g, w, h) => {
+lmSignPlane(10, 2.0, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#f4efe2'; g.fillRect(0, 0, w, h);
   g.fillStyle = '#20242a'; g.font = 'bold 56px sans-serif'; g.textAlign = 'center'; g.fillText('ديدوسيا', w / 2, 58);
   g.fillStyle = '#7a5a2a'; g.font = 'bold 22px sans-serif'; g.fillText('DIDOUSIA • WORKSPACE', w / 2, 86);
@@ -2447,6 +2512,7 @@ scene.add(boxMesh(18, 3.2, 0.4, LM.brick, 489, 1.6, -351.1)); // ground-floor ba
 scene.add(boxMesh(2.2, 2.6, 0.15, LM.roofDark, 489, 1.3, -351.35)); // door
 for (const wx of [483, 495]) scene.add(boxMesh(3.0, 2.0, 0.15, LM.glass, wx, 1.6, -351.35)); // windows
 scene.add(boxMesh(18, 0.18, 1.5, LM.brick, 489, 3.5, -351.6)); // awning
+scene.add(boxMesh(18, 0.15, 0.15, LM.glowWarm, 489, 3.35, -351.6)); // P9 lit strip under the awning
 for (const [tx, tz] of [[481.5, -353.5], [496.5, -353.5]]) { // terrace tables + parasols
   scene.add(cylMesh(0.06, 0.75, LM.steel, tx, 0.38, tz));
   scene.add(cylMesh(0.7, 0.08, LM.white, tx, 0.78, tz));
@@ -2455,7 +2521,7 @@ for (const [tx, tz] of [[481.5, -353.5], [496.5, -353.5]]) { // terrace tables +
   scene.add(cylMesh(0.05, 1.4, LM.steel, tx, 1.3, tz));
 }
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 485, 7.1, -348)); // roof AC unit
-lmSignPlane(13, 2.4, lmTextTex(640, 128, (g, w, h) => {
+lmSignPlane(15, 2.8, lmTextTex(640, 128, (g, w, h) => {
   g.fillStyle = '#8d2f2f'; g.fillRect(0, 0, w, h);
   g.fillStyle = '#ffffff'; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.fillText('مطعم الاسناوي', w / 2, 66);
   g.fillStyle = '#ffd479'; g.font = 'bold 24px sans-serif'; g.fillText('EL-ESNAWY RESTAURANT', w / 2, 106);
@@ -2475,9 +2541,10 @@ scene.add(boxMesh(19, 2.2, 0.4, LM.blue, -17.5, 5.0, 1565.4)); // sign fascia ba
 for (const wx of [-26, -22.5, -12.5, -9]) scene.add(boxMesh(3.0, 2.6, 0.15, LM.glass, wx, 1.8, 1565.4)); // glass front
 scene.add(boxMesh(2.4, 2.8, 0.15, LM.roofDark, -17.5, 1.4, 1565.4)); // door
 scene.add(boxMesh(20, 0.18, 1.6, LM.blue, -17.5, 3.6, 1564.8)); // awning
+scene.add(boxMesh(20, 0.15, 0.15, LM.glowWarm, -17.5, 3.45, 1564.8)); // P9 lit strip under the awning
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, -23, 7.1, 1570)); // roof AC unit
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, -12, 7.1, 1575)); // roof AC unit
-lmSignPlane(14, 2.0, lmTextTex(768, 112, (g, w, h) => {
+lmSignPlane(16, 2.4, lmTextTex(768, 112, (g, w, h) => {
   g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
   g.fillStyle = '#ffffff'; g.font = 'bold 58px sans-serif'; g.textAlign = 'center'; g.fillText('سوبر ماركت فتح الله', w / 2, 68);
   g.fillStyle = '#ffd479'; g.font = 'bold 22px sans-serif'; g.fillText('FATHALLAH SUPERMARKET', w / 2, 98);
@@ -3038,11 +3105,27 @@ const game = { money: 0, fares: 0, best: 0, state: 'pickup', tx: 0, tz: 0, timeL
    and ألبان مشعل + ديدوسيا share one building, so they are one stop
    («ألبان مشعل وديدوسيا» at the shop-front pin). 15 entries − 1 unmodelled
    − 1 merged = 13 stops, each with a real 3D model to drive up to. */
+/* P9 — distinct tour access (Task C): the stadium pin (420,1320) and the
+   clock-tower pin (353.1,1260.2) both resolve through nearestRoad to the
+   same factory-gate road point (190,1198) on شارع محمد حسين, so the tour
+   checked both stops off in one spot. OSM has almost no roads inside the
+   Ghazl factory/stadium complex, so each stop gets its own probe point
+   (ax/az): the tower is approached from شارع العرابى on the west (road
+   point 174.2,1221.9), the stadium from the unnamed road south of the
+   complex (road point 268.5,1685.6) — 473 m apart, a real drive between
+   them. Verified against the live nearestRoad hook (playtest/p9_tour_verify.py). */
+const TOUR_ACCESS = {
+  'clock-tower': { ax: 210, az: 1245 },
+  'ghazl-stadium': { ax: 330, az: 1510 }
+};
 const TOUR_STOPS = (typeof DESTINATIONS !== 'undefined' ? DESTINATIONS : [])
   .filter((d) => d.id !== 'baladeya-club' && d.id !== 'didousia')
-  .map((d) => d.id === 'alban-mishaal'
-    ? { id: 'alban-didousia', name: 'ألبان مشعل وديدوسيا', category: d.category, x: d.x, z: d.z }
-    : { id: d.id, name: d.name, category: d.category, x: d.x, z: d.z });
+  .map((d) => {
+    const base = d.id === 'alban-mishaal'
+      ? { id: 'alban-didousia', name: 'ألبان مشعل وديدوسيا', category: d.category, x: d.x, z: d.z }
+      : { id: d.id, name: d.name, category: d.category, x: d.x, z: d.z };
+    return TOUR_ACCESS[base.id] ? { ...base, ...TOUR_ACCESS[base.id] } : base;
+  });
 /* tour = { order: [stops in visit order], idx: index of the current stop }. */
 let tour = null;
 /* Greedy nearest-neighbour order from the player's position, so the tour
@@ -3078,7 +3161,11 @@ function tourOrder() {
 function setTourTarget() {
   const stop = tour && tour.order[tour.idx];
   if (!stop) return;
-  const nr = nearestRoad(stop.x, stop.z, 400);
+  /* P9 — access override (Task C): probe from the stop's own access point
+     when it has one, so the stadium and clock tower get different roads. */
+  const px = stop.ax !== undefined ? stop.ax : stop.x;
+  const pz = stop.az !== undefined ? stop.az : stop.z;
+  const nr = nearestRoad(px, pz, 400);
   const rx = nr ? nr.cx : stop.x, rz = nr ? nr.cz : stop.z;
   const roadD = nr ? nr.d : 0;
   game.tx = rx; game.tz = rz; game.destName = stop.name;
