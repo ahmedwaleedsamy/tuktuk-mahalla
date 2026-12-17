@@ -3453,6 +3453,9 @@ window.addEventListener('keydown', (e) => {
     else pauseGame();
     e.preventDefault();
   }
+  /* Phase 11 — ESC is "go back one step" (same as the on-screen ← button):
+     close the topmost panel, resume from pause, or pause while driving. */
+  if (e.key === 'Escape' && !e.repeat) { goBack(); e.preventDefault(); }
 });
 window.addEventListener('keyup', (e) => { const ka = keyAction(e); if (ka) { setKey(ka, false); syncPadUI(); } });
 
@@ -5024,6 +5027,44 @@ $('again').addEventListener('click', startGame);
 $('resume').addEventListener('click', () => { $('paused').classList.add('hidden'); paused = false; });
 $('restart').addEventListener('click', startGame);
 $('pause').addEventListener('click', () => { if (paused) { $('paused').classList.add('hidden'); paused = false; } else pauseGame(); });
+
+/* ------------------------------------------------------------------ back (ESC / ←) */
+/* One shared "go back one step" action (Phase 11): the Escape key and the
+   on-screen ← button do exactly the same thing. Order is topmost panel
+   first — a submenu closes onto whatever sits underneath it (pause menu or
+   start screen, or the road if settings was opened from the gear while
+   driving); the pause menu resumes; driving pauses. The start screen and
+   the game-over screen have nowhere to go back to, so ESC does nothing
+   there (game-over only moves forward, with "تاني"). */
+function overlayOpen(id) { const el = $(id); return !!el && !el.classList.contains('hidden'); }
+function goBack() {
+  /* A text field has focus (player name on start, login email/password):
+     the first ESC just leaves the field; the next one navigates. */
+  const ae = document.activeElement;
+  if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT')) { ae.blur(); return; }
+  if (overlayOpen('settings')) $('s-close').click();
+  else if (overlayOpen('garage')) $('garage-close').click();
+  else if (overlayOpen('auth')) $('auth-close').click();
+  else if (overlayOpen('paused')) $('resume').click();
+  else if (running && !paused) pauseGame();
+  syncBackBtn();
+}
+function syncBackBtn() {
+  const b = $('backbtn'); if (!b) return;
+  /* Visible on every screen that has somewhere to go back to: any submenu
+     (settings / garage / login) and the pause menu. Hidden on the start
+     screen, while driving with no menu open, and on the game-over screen. */
+  b.classList.toggle('hidden',
+    !(overlayOpen('settings') || overlayOpen('garage') || overlayOpen('auth') || overlayOpen('paused')));
+}
+$('backbtn').addEventListener('click', () => { goBack(); });
+/* Keep the arrow in sync no matter which code path opened or closed a panel
+   (gear, pause-settings, play/again, visibility auto-pause, …). */
+const _backObs = new MutationObserver(syncBackBtn);
+['start', 'settings', 'garage', 'auth', 'paused', 'over'].forEach((id) => {
+  const el = $(id); if (el) _backObs.observe(el, { attributes: true, attributeFilter: ['class'] });
+});
+syncBackBtn();
 
 function frame(now) {
   const dt = Math.min(0.1, (now - lastT) / 1000);

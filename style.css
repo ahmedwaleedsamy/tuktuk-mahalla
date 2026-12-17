@@ -258,6 +258,12 @@ h2{font-size:24px;font-weight:900;margin-bottom:10px}
 .credit a{color:inherit;text-decoration:underline}
 
 #gear{position:fixed;top:72px;right:74px;z-index:12}
+/* ---------- back button (ESC on screen, Phase 11) ---------- */
+/* Mirrors the pause button on the top-left, above every overlay (z-30 beats
+   settings/garage/auth at z-20). Shown only when there is somewhere to go
+   back to — hidden on the start screen, while driving, and on game-over. */
+#backbtn{position:fixed;left:14px;top:calc(70px + env(safe-area-inset-top));z-index:30;width:44px;height:44px;font-size:20px;line-height:1;color:#ffd479}
+#backbtn.hidden{display:none}
 .settings-card{max-width:420px;max-height:86vh;overflow:auto;text-align:right}
 .settings-card h2{margin:0 0 10px;font-size:20px}
 .srow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.07);font-size:14px}
