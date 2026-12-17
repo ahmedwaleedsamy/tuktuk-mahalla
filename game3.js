@@ -524,12 +524,16 @@ const texDirt = makeTex(128, 128, (g, w, h) => {
   }
 });
 
-/* facades: 4 canvas-texture variants (window grid, shop style, Arabic sign
-   strips). Plain corner (u>.88,v>.88) stays bare plaster — reused for roofs,
-   roof props, balconies and awnings (vertex colour does the tinting). */
+/* facades: 4 canvas-texture variants (window grid, shop style, plain
+   coloured sign bands). Plain corner (u>.88,v>.88) stays bare plaster —
+   reused for roofs, roof props, balconies and awnings (vertex colour does
+   the tinting). */
 /* Phase 3 — shopfronts: saturated sign colours (Alex: red/green/pink/yellow
-   signs are what break a building into individual premises) + more words. */
-const SHOP_WORDS = ['مخبز', 'صيدلية', 'قهوة', 'محل', 'مطعم', 'سوبر ماركت', 'كشري', 'عصير', 'فرن', 'حلاق', 'موبايل', 'خضار', 'جزارة', 'كافيه'];
+   signs are what break a building into individual premises).
+   2026-12-17 — NO text on the sign bands: Ahmed said the big generic words
+   (محل/مطعم/سوبر ماركت…) look very bad and primitive. The coloured band
+   stays, the letters are gone; a shop reads from its colour, awning and
+   glazed front, not from a word on the wall. */
 const SHOP_COLS = ['#b03a2e', '#1e7a4c', '#c85a7a', '#d8a020', '#2f5f4a', '#7a3f3a', '#3c4f7a', '#8a6a33', '#4a4a52', '#5c3f5e'];
 function makeFacadePlan(cols, rows, opts) {
   const o = opts || {};
@@ -542,7 +546,7 @@ function makeFacadePlan(cols, rows, opts) {
       w: cw * 0.6, h: ch * 0.56, lit: Math.random() < 0.33
     });
   }
-  return { cols, rows, vTop, vShop, win, awning: !!o.awning, shutters: !!o.shutters, shopCols: o.shopCols || SHOP_COLS, signWords: o.signWords || SHOP_WORDS };
+  return { cols, rows, vTop, vShop, win, awning: !!o.awning, shutters: !!o.shutters, shopCols: o.shopCols || SHOP_COLS, cross: !!o.cross, awningCols: o.awningCols || null };
 }
 function drawFacade(g, w, h, plan) {
   g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
@@ -562,27 +566,18 @@ function drawFacade(g, w, h, plan) {
   /* Phase 8 — 3 big signs per texture width (was 4 small ones): with the
      shop band mapped to a fixed 3 m and repeating only every ~7 m, each sign
      is ~2.3 m wide on the wall and readable from the street.
-     Phase 3 — signs are TALLER and bolder now (bigger coloured band, bigger
-     type), and each shop cell is either a glazed front (lit strip) or a
-     closed roller shutter (horizontal slats), so neighbouring shops stop
-     looking identical. */
+     Phase 3 — signs are TALLER and bolder now (bigger coloured band), and
+     each shop cell is either a glazed front (lit strip) or a closed roller
+     shutter (horizontal slats), so neighbouring shops stop looking identical.
+     2026-12-17 — the band is a PLAIN coloured board: no words on it
+     (Ahmed: the generic words looked primitive). */
   for (let i = 0; i < 3; i++) {
     const x = i * (w / 3);
     g.fillStyle = plan.shopCols[(i * 3 + 1) % plan.shopCols.length];
     g.fillRect(x + 2, sy + 2, w / 3 - 4, h * 0.075);
-    g.fillStyle = '#f5efdf'; g.font = 'bold 21px sans-serif'; g.textAlign = 'center';
-    /* Phase 4 — sign text is drawn mirrored: the building-face quads map
-       texture-u in the opposite direction from a standard box (u increases
-       toward the viewer's left on every face — the opposite of
-       BoxGeometry), so unmirrored text reads backwards on the wall.
-       Drawing it mirrored here un-mirrors it on the facade. Windows,
-       awnings and strips are symmetric, so only the text needs this. */
-    const _tx = x + w / 6, _ty = sy + h * 0.062;
-    g.save(); g.translate(2 * _tx, 0); g.scale(-1, 1);
-    g.fillText(plan.signWords[(i + plan.cols) % plan.signWords.length], _tx, _ty);
-    g.restore();
     if (plan.awning) {
-      for (let s = 0; s < 6; s++) { g.fillStyle = s % 2 ? '#e8e2d2' : '#7a3f3a'; g.fillRect(x + 3 + s * (w / 18), sy + h * 0.078, w / 18, h * 0.045); }
+      const ac = plan.awningCols || ['#e8e2d2', '#7a3f3a'];
+      for (let s = 0; s < 6; s++) { g.fillStyle = s % 2 ? ac[0] : ac[1]; g.fillRect(x + 3 + s * (w / 18), sy + h * 0.078, w / 18, h * 0.045); }
     }
     if (hash01(x + i * 91.7 + plan.cols * 13.1, sy) < 0.35) {
       /* closed roller shutter: horizontal slats */
@@ -596,6 +591,14 @@ function drawFacade(g, w, h, plan) {
       g.fillStyle = 'rgba(255,214,150,.45)';
       g.fillRect(x + 9, sy + h * 0.092, w / 3 - 18, h * 0.035);
     }
+    /* POI merge — hospital/clinic variant: a green cross SYMBOL on the
+       middle sign cell (a shape, not letters — the no-text rule stands). */
+    if (plan.cross && i === 1) {
+      const cx = x + w / 6, cy = sy + h * 0.0375, cw = w / 24, ch = h * 0.028;
+      g.fillStyle = '#2e8b57';
+      g.fillRect(cx - cw / 2, cy - ch, cw, ch * 2);
+      g.fillRect(cx - cw * 1.5, cy - ch / 2, cw * 3, ch);
+    }
   }
   g.fillStyle = '#ece7dd'; g.fillRect(w * 0.88, h * 0.88, w * 0.12, h * 0.12);
 }
@@ -605,7 +608,15 @@ const FACADE_VARIANTS = [
   makeFacadePlan(5, 4, { shopCols: ['#2f5f4a', '#3c4f7a', '#7a3f3a', '#2f5f4a'] }),       // dense small windows
   makeFacadePlan(4, 3, { shutters: true, shopCols: ['#7a3f3a', '#8a6a33', '#7a3f3a', '#5c3f5e'] }), // shutters
   makeFacadePlan(6, 5, { shutters: true, shopCols: ['#5c3f5e', '#2f5f4a', '#7a3f3a', '#3c4f7a'] }), // old-city dense
-  makeFacadePlan(3, 4, { awning: true, shopCols: ['#8a6a33', '#7a3f3a', '#2f5f4a', '#4a4a52'] })  // tower, tall windows
+  makeFacadePlan(3, 4, { awning: true, shopCols: ['#8a6a33', '#7a3f3a', '#2f5f4a', '#4a4a52'] }),  // tower, tall windows
+  /* POI merge — category shopfronts (colour/shape only, no text):
+     6 restaurant (warm red/orange band + red awning, glazed front),
+     7 cafe (green/brown band + green awning), 8 supermarket (blue/white
+     wide front), 9 hospital/clinic (white band + green cross symbol). */
+  makeFacadePlan(4, 3, { awning: true, shopCols: ['#b03a2e', '#c85a2a', '#d8a020', '#8a3a2a'], awningCols: ['#e8e2d2', '#b03a2e'] }),
+  makeFacadePlan(3, 2, { awning: true, shopCols: ['#2f5f4a', '#5c4a33', '#7a6a3f', '#2f5f4a'], awningCols: ['#e8e2d2', '#2f5f4a'] }),
+  makeFacadePlan(3, 2, { shopCols: ['#2f5f9f', '#1f4fa0', '#3c6fb0', '#2f5f9f'] }),
+  makeFacadePlan(4, 3, { cross: true, shopCols: ['#f2f2f2', '#2e8b57', '#e8e8e8', '#2e8b57'] })
 ];
 const texFacades = FACADE_VARIANTS.map((p) => makeTex(256, 256, (g, w, h) => drawFacade(g, w, h, p)));
 const texEmissives = FACADE_VARIANTS.map((p) => makeTex(256, 256, (g, w, h) => {
@@ -820,6 +831,31 @@ function nearestDestination(px, pz, radius) {
     if (dd < bestD) { bestD = dd; best = d; }
   }
   return best;
+}
+
+/* Fare category labels (2026-12-17, POI merge): when a dropoff is near a
+   listed destination, the passenger names the place WITH its category —
+   but only when the name doesn't already carry one («أولاد رجب» →
+   «سوبر ماركت أولاد رجب», while «مطعم الاسناوي» / «كافيتريا الزعيم» /
+   «مطاعم البغل الكبرى» / «ماركت القدس» stay as they are — no doubled
+   «مطعم مطاعم البغل»). The task bar reads game.destName, so it shows
+   the same labelled name; the tour keeps plain stop names (setTourTarget
+   sets game.destName = stop.name directly, never through here). */
+const CAT_LABEL = {
+  restaurant: 'مطعم', fast_food: 'مطعم', cafe: 'كافيه', supermarket: 'سوبر ماركت',
+  hospital: 'مستشفى', club: 'نادي', mall: 'مول', cinema: 'سينما', pitch: 'ملعب',
+  shop: 'محل', dairy: 'ألبان', pharmacy: 'صيدلية', school: 'مدرسة', mosque: 'مسجد',
+  church: 'كنيسة', bank: 'بنك', fuel: 'بنزينة'
+};
+const CAT_WORDS = ['مطعم', 'مطاعم', 'كافيه', 'كافيتريا', 'سوبر ماركت', 'ماركت',
+  'مستشفى', 'نادي', 'مول', 'سينما', 'ملعب', 'محل', 'ألبان', 'صيدلية', 'مدرسة',
+  'مسجد', 'محطة', 'ميدان', 'برج', 'ستاد', 'كنيسة', 'بنك', 'بنزينة'];
+function destLabel(d) {
+  if (!d) return '';
+  const lab = CAT_LABEL[d.category];
+  if (!lab) return d.name;
+  for (const w of CAT_WORDS) if (d.name.indexOf(w) !== -1) return d.name;
+  return lab + ' ' + d.name;
 }
 
 function offsetPoly(pts, d) {
@@ -1256,6 +1292,19 @@ function buildHouse(cx, cz, w, d, h, ang, faceN, zone, vi, hex, noWing) {
   }
   if (wing) { wingN++; addBuilding(wing.x, wing.z, wing.w, wing.d, wing.h, ang, hex, true, vi, faceN, zone, { street: false }); }
 }
+/* POI merge — commercial-spine facade pick: about half the shops keep the
+   old awning/shutter variants, the rest get a category shopfront
+   (restaurant / cafe / supermarket / hospital) by hash, so a street reads
+   as mixed premises by colour and shape, never by letters. Indices 6–9
+   are the category variants in FACADE_VARIANTS. */
+function commVariant(x, z, zr) {
+  const cr = hash01(x + 7.7, z - 3.3);
+  if (cr < 0.16) return 6;   /* restaurant: red/orange band + red awning */
+  if (cr < 0.32) return 7;   /* cafe: green/brown band + green awning */
+  if (cr < 0.46) return 8;   /* supermarket: blue/white wide front */
+  if (cr < 0.54) return 9;   /* hospital/clinic: white band + green cross */
+  return zr < 0.4 ? 1 : zr < 0.7 ? 3 : 5;
+}
 function placeBuilding(cx, cz, w, d, h, ang, faceN, zone) {
   if (!spotFree(cx, cz, w, d)) return false;
   /* one centre road check (half the footprint + margin) instead of 4 corner
@@ -1271,7 +1320,7 @@ function placeBuilding(cx, cz, w, d, h, ang, faceN, zone) {
      = plain whitewash). Phase 8: 6 variants now, spread across the zones. */
   const zr = hash01(cx + 1.1, cz + 2.2);
   let vi;
-  if (zone === 'comm') vi = zr < 0.4 ? 1 : zr < 0.7 ? 3 : 5;
+  if (zone === 'comm') vi = commVariant(cx, cz, zr);
   else if (zone === 'fact') vi = zr < 0.5 ? 0 : 2;
   else if (zone === 'res') vi = zr < 0.5 ? 0 : 4;
   else vi = Math.floor(hash01(cx, cz) * FACADE_VARIANTS.length) % FACADE_VARIANTS.length;
@@ -1296,7 +1345,21 @@ const LANDMARK_CLEAR = [
   { x: -1488.7, z: 2398.7, hw: 22, hd: 10, ang: 0 },   // محطة منشية البكري
   { x: 315.5, z: -536.1, hw: 14, hd: 12, ang: 0 },     // ألبان مشعل + ديدوسيا (one building, Task 4)
   { x: 489, z: -345, hw: 15, hd: 12, ang: 0 },         // مطعم الاسناوي (Task 4)
-  { x: -17.5, z: 1572.5, hw: 16, hd: 13, ang: 0 }      // سوبر ماركت فتح الله (Task 4)
+  { x: -17.5, z: 1572.5, hw: 16, hd: 13, ang: 0 },     // سوبر ماركت فتح الله (Task 4)
+  /* POI merge (2026-12-17): the 5 newly located places, models 14–18 below.
+     Baghl / Ragab / Quds centres are shifted off their pins so the model
+     clears the road (same precedent as Esnawy/Fathallah): the Baghl pin
+     sits 2.1 m from شارع الجيش's edge and the Ragab pin 1.2 m from
+     شارع 23 يوليو's edge; the Quds pin IS the junction, so its model sits
+     on the NE corner. Destination pins themselves are unchanged. Clear
+     rects are generous (model half-extent + ~6 m) like the old landmarks:
+     a rotated procedural box can otherwise poke a corner into the model
+     from a centre just outside a tight rect (caught headless at Ragab). */
+  { x: 682, z: -749.2, hw: 12, hd: 14, ang: 0 },       // مطاعم البغل الكبرى (model 11.5 m W of pin)
+  { x: 62.4, z: 707.3, hw: 12, hd: 10, ang: 0 },       // كافيتريا الزعيم
+  { x: 854, z: -712.0, hw: 12, hd: 14, ang: 0 },       // أولاد رجب (model ~13 m E of pin)
+  { x: -510, z: 2050, hw: 12, hd: 10, ang: 0 },        // ماركت القدس (model on the NE corner of the junction)
+  { x: 733.9, z: -469.1, hw: 30, hd: 22, ang: 0 }      // مستشفى المحلة الكبرى العام (hw covers the east wing)
 ];
 function inClearRect(x, z) {
   for (const r of LANDMARK_CLEAR) {
@@ -1353,7 +1416,7 @@ if (typeof FOOTPRINTS !== 'undefined') {
     h = Math.min(h, Math.max(6.2, Math.min(f.w, f.d) * 1.8));
     const zr = hash01(f.x + 1.1, f.z + 2.2);
     let vi;
-    if (zone === 'comm') vi = zr < 0.4 ? 1 : zr < 0.7 ? 3 : 5;
+    if (zone === 'comm') vi = commVariant(f.x, f.z, zr);
     else if (zone === 'fact') vi = zr < 0.5 ? 0 : 2;
     else if (zone === 'res') vi = zr < 0.5 ? 0 : 4;
     else vi = Math.floor(hash01(f.x, f.z) * FACADE_VARIANTS.length) % FACADE_VARIANTS.length;
@@ -2722,7 +2785,12 @@ const LM = {
   pitch: new THREE.MeshStandardMaterial({ color: 0x3d7a44, roughness: 1 }),
   deck: new THREE.MeshStandardMaterial({ color: 0x8a8d92, roughness: 0.8 }),
   glowWarm: new THREE.MeshBasicMaterial({ color: 0xffd27a }),
-  glowWhite: new THREE.MeshBasicMaterial({ color: 0xfff6d8 })
+  glowWhite: new THREE.MeshBasicMaterial({ color: 0xfff6d8 }),
+  /* POI merge (2026-12-17): category colours for the new models */
+  green: new THREE.MeshStandardMaterial({ color: 0x2e8b57, roughness: 0.6 }),
+  red: new THREE.MeshStandardMaterial({ color: 0xb03a2e, roughness: 0.6 }),
+  orange: new THREE.MeshStandardMaterial({ color: 0xc85a2a, roughness: 0.6 }),
+  cream: new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 0.95 })
 };
 function lmTextTex(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -2738,16 +2806,13 @@ function lmObb(x, z, hw, hd, ang, h) {
   obbs.push(o); bAdd(o);
 }
 
-/* 1 — مول الشيشيني: 3-storey glass podium + residential towers behind + orange-S-on-navy sign */
+/* 1 — مول الشيشيني: 3-storey glass podium + residential towers behind + plain navy sign board (no text, 2026-12-17) */
 scene.add(boxMesh(64, 2, 40, LM.concrete, 21.8, 1, -603.2));
 scene.add(boxMesh(60, 14, 36, LM.glass, 21.8, 7, -603.2));
 scene.add(boxMesh(62, 1, 38, LM.concrete, 21.8, 14.5, -603.2));
 for (const tx of [-0.2, 21.8, 43.8]) scene.add(boxMesh(16, 30, 16, LM.white, tx, 15, -633.2));
 lmSignPlane(32, 7.5, lmTextTex(512, 128, (g, w, h) => {
   g.fillStyle = '#0a1f4d'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#ff7a1a'; g.font = 'bold 92px sans-serif'; g.textAlign = 'left'; g.fillText('S', 18, 96);
-  g.fillStyle = '#ffffff'; g.font = 'bold 58px sans-serif'; g.textAlign = 'right'; g.fillText('شيشيني مول', w - 18, 62);
-  g.fillStyle = '#c8c8d8'; g.font = 'bold 22px sans-serif'; g.fillText('SHISHIENY MALL', w - 18, 104);
 }), 21.8, 11.5, -603.2 + 18.3, 0);
 lmObb(21.8, -618, 32, 40, 0, 30);
 /* P9 — illuminated pylon sign at the mall forecourt + glow strip on the
@@ -2756,13 +2821,10 @@ scene.add(boxMesh(1.5, 20, 1.5, LM.steel, 50, 10, -582));
 scene.add(boxMesh(8, 4.5, 1, LM.steel, 50, 21, -582));
 lmSignPlane(7.5, 2, lmTextTex(512, 128, (g, w, h) => {
   g.fillStyle = '#0a1f4d'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#ff7a1a'; g.font = 'bold 92px sans-serif'; g.textAlign = 'left'; g.fillText('S', 18, 96);
-  g.fillStyle = '#ffffff'; g.font = 'bold 58px sans-serif'; g.textAlign = 'right'; g.fillText('شيشيني مول', w - 18, 62);
-  g.fillStyle = '#c8c8d8'; g.font = 'bold 22px sans-serif'; g.fillText('SHISHIENY MALL', w - 18, 104);
 }), 50, 21, -581.4, 0);
 scene.add(boxMesh(62, 0.18, 0.1, LM.glowWarm, 21.8, 14.5, -584.1));
 
-/* 2 — محطة القطار: elevated platform + iconic white sign on two poles (hall facade NOT modelled) */
+/* 2 — محطة القطار: elevated platform + iconic white sign board on two poles (hall facade NOT modelled) — plain board, no text (2026-12-17) */
 scene.add(boxMesh(44, 1.2, 10, LM.concrete, 66.8, 0.6, 375.8));
 scene.add(boxMesh(44, 0.8, 0.6, LM.white, 66.8, 1.6, 375.8 + 4.7));
 scene.add(boxMesh(6, 3, 4, LM.white, 66.8 + 14, 2.7, 375.8 - 2));
@@ -2770,8 +2832,6 @@ scene.add(cylMesh(0.12, 9, LM.steel, 66.8 - 4, 5.7, 375.8 - 3));
 scene.add(cylMesh(0.12, 9, LM.steel, 66.8 + 4, 5.7, 375.8 - 3));
 lmSignPlane(14, 4.3, lmTextTex(512, 160, (g, w, h) => {
   g.fillStyle = '#f4f4f4'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#1f4fa0'; g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; g.fillText('المحلة الكبرى', w / 2, 82);
-  g.font = 'bold 36px sans-serif'; g.fillText('ELMEHALA ALKOBRA', w / 2, 132);
 }), 66.8, 7.8, 375.8 - 3, 0);
 /* P9 — glow strip under the station sign so it reads at dusk */
 scene.add(boxMesh(14, 0.15, 0.15, LM.glowWarm, 66.8, 5.5, 375.8 - 2.9));
@@ -2792,11 +2852,9 @@ lmObb(-2025.1, 1801.0, 12, 5, 0, 5);
 scene.add(boxMesh(1.5, 6, 1.5, LM.concrete, -1937, 3, 1739.0 - 6));
 scene.add(boxMesh(1.5, 6, 1.5, LM.concrete, -1937, 3, 1739.0 + 6));
 scene.add(boxMesh(1.5, 1, 13.5, LM.concrete, -1937, 6.2, 1739.0));
-/* P9 — gate sign + glow strips on the canopy edges so the terminal reads at dusk */
+/* P9 — gate sign board (plain, no text) + glow strips on the canopy edges so the terminal reads at dusk */
 lmSignPlane(8, 1.5, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#ffffff'; g.font = 'bold 52px sans-serif'; g.textAlign = 'center'; g.fillText('الموقف الجديد', w / 2, 62);
-  g.fillStyle = '#ffd479'; g.font = 'bold 22px sans-serif'; g.fillText('NEW STATION', w / 2, 86);
 }), -1936.2, 6.2, 1739.0, Math.PI / 2);
 for (const cz of [1695.3, 1725.3]) scene.add(boxMesh(72, 0.14, 0.14, LM.glowWarm, -2025.1, 4.35, cz + 4.9));
 lmObb(-1937, 1739.0 - 6, 1, 1, 0, 6); lmObb(-1937, 1739.0 + 6, 1, 1, 0, 6);
@@ -2870,14 +2928,12 @@ for (const tx of [350, 395, 440, 485]) {
   const tower = new THREE.Mesh(new THREE.CylinderGeometry(8, 12, 55, 14), LM.concrete);
   tower.position.set(tx, 27.5, 1415); scene.add(tower);
 }
-/* P9 — scoreboard on the south stand so the stadium reads as a stadium */
+/* P9 — scoreboard on the south stand so the stadium reads as a stadium (plain dark board, no text) */
 scene.add(boxMesh(1, 4, 1, LM.steel, 420 - 9, 14, 1375));
 scene.add(boxMesh(1, 4, 1, LM.steel, 420 + 9, 14, 1375));
 scene.add(boxMesh(20, 8, 1, LM.roofDark, 420, 17, 1375));
 lmSignPlane(18, 6, lmTextTex(512, 160, (g, w, h) => {
   g.fillStyle = '#101418'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#ffd479'; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.fillText('غزل المحلة', w / 2, 76);
-  g.fillStyle = '#ffffff'; g.font = 'bold 30px sans-serif'; g.fillText('GHAZL EL MAHALLA', w / 2, 124);
 }), 420, 17, 1375.6, 0);
 lmObb(420, 1320, 75, 55, 0, 12);
 
@@ -2936,11 +2992,9 @@ scene.add(boxMesh(0.3, 0.2, 180, LM.glowWarm, -524.9 + 7.1, 8.7, 851.2));
 scene.add(boxMesh(30, 1, 6, LM.concrete, -1488.7, 0.5, 2398.7));
 for (const [px, pz] of [[-3, -1.5], [3, -1.5], [-3, 1.5], [3, 1.5]]) scene.add(cylMesh(0.1, 2.6, LM.steel, -1488.7 + px, 1.3, 2398.7 + pz));
 scene.add(boxMesh(8, 0.3, 4, LM.steel, -1488.7, 2.7, 2398.7));
-/* P9 — station sign hanging under the shelter roof */
+/* P9 — station sign board (plain, no text) hanging under the shelter roof */
 lmSignPlane(8, 1.6, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#f4f4f4'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#1f4fa0'; g.font = 'bold 56px sans-serif'; g.textAlign = 'center'; g.fillText('منشية البكري', w / 2, 62);
-  g.fillStyle = '#7a7a7a'; g.font = 'bold 22px sans-serif'; g.fillText('MANSHEYET EL BAKRY', w / 2, 86);
 }), -1488.7, 1.9, 2398.7 - 2.2, 0);
 lmObb(-1488.7, 2398.7, 15, 3, 0, 2);
 
@@ -2965,13 +3019,9 @@ scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 319, 10.3, -534)); // roof AC unit
 for (const cx of [313.6, 317.4]) scene.add(cylMesh(0.35, 0.9, LM.white, cx, 0.45, -529.3)); // milk churns by the door
 lmSignPlane(11, 1.8, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#ffffff'; g.font = 'bold 56px sans-serif'; g.textAlign = 'center'; g.fillText('ألبان مشعل', w / 2, 60);
-  g.fillStyle = '#ffd479'; g.font = 'bold 22px sans-serif'; g.fillText('ALBAN MISHAAL • DAIRY', w / 2, 86);
 }), 315.5, 3.1, -529.6, 0);
 lmSignPlane(10, 2.0, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#f4efe2'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#20242a'; g.font = 'bold 56px sans-serif'; g.textAlign = 'center'; g.fillText('ديدوسيا', w / 2, 58);
-  g.fillStyle = '#7a5a2a'; g.font = 'bold 22px sans-serif'; g.fillText('DIDOUSIA • WORKSPACE', w / 2, 86);
 }), 315.5, 7.9, -529.95, 0);
 lmObb(315.5, -536.1, 8, 6, 0, 10);
 
@@ -2996,12 +3046,9 @@ for (const [tx, tz] of [[481.5, -353.5], [496.5, -353.5]]) { // terrace tables +
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 485, 7.1, -348)); // roof AC unit
 lmSignPlane(15, 2.8, lmTextTex(640, 128, (g, w, h) => {
   g.fillStyle = '#8d2f2f'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#ffffff'; g.font = 'bold 64px sans-serif'; g.textAlign = 'center'; g.fillText('مطعم الاسناوي', w / 2, 66);
-  g.fillStyle = '#ffd479'; g.font = 'bold 24px sans-serif'; g.fillText('EL-ESNAWY RESTAURANT', w / 2, 106);
 }), 489, 5.0, -351.25, Math.PI);
 lmSignPlane(6, 1.8, lmTextTex(320, 96, (g, w, h) => {
   g.fillStyle = '#8d2f2f'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#ffffff'; g.font = 'bold 52px sans-serif'; g.textAlign = 'center'; g.fillText('الاسناوي', w / 2, 64);
 }), 498.15, 4.9, -345, Math.PI / 2);
 lmObb(489, -345, 9, 6, 0, 7);
 
@@ -3019,14 +3066,140 @@ scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, -23, 7.1, 1570)); // roof AC unit
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, -12, 7.1, 1575)); // roof AC unit
 lmSignPlane(16, 2.4, lmTextTex(768, 112, (g, w, h) => {
   g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#ffffff'; g.font = 'bold 58px sans-serif'; g.textAlign = 'center'; g.fillText('سوبر ماركت فتح الله', w / 2, 68);
-  g.fillStyle = '#ffd479'; g.font = 'bold 22px sans-serif'; g.fillText('FATHALLAH SUPERMARKET', w / 2, 98);
 }), -17.5, 5.0, 1565.1, Math.PI);
 lmSignPlane(6, 1.8, lmTextTex(320, 96, (g, w, h) => {
   g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#ffffff'; g.font = 'bold 52px sans-serif'; g.textAlign = 'center'; g.fillText('فتح الله', w / 2, 64);
 }), -7.35, 5.0, 1572.5, Math.PI / 2);
 lmObb(-17.5, 1572.5, 10, 7, 0, 7);
+
+/* 14 — مطاعم البغل الكبرى (POI merge, 2026-12-17; OSM fast_food pin).
+   Researched: a famous baladi foul/ta'ameya house — started as a small
+   cart in El Mahalla (1939), now a chain; busy, modest, open 24 h, with
+   tables out on the street. No photo of THIS branch's facade was found,
+   so the facade is a researched-informed archetype in the chain's warm
+   red/orange: 2-storey stone front, red sign band (plain, no text), red
+   awning, glazed takeaway front, street tables with red parasols.
+   The pin sits 2.1 m from شارع الجيش's edge (the diagonal street EAST
+   of the pin), so the model centre is 11.5 m WEST of the pin (682) with
+   its front facing +x (east, toward the street) — same shift precedent
+   as Esnawy/Fathallah. */
+scene.add(boxMesh(12, 7, 18, LM.stone, 682, 3.5, -749.2));
+scene.add(boxMesh(12.5, 0.4, 18.5, LM.roofDark, 682, 7.2, -749.2)); // roof slab
+scene.add(boxMesh(0.4, 3.2, 18, LM.brick, 688.1, 1.6, -749.2)); // ground-floor band
+scene.add(boxMesh(0.15, 2.6, 2.2, LM.roofDark, 688.2, 1.3, -749.2)); // door
+for (const wz of [-754, -744]) scene.add(boxMesh(0.15, 2.0, 3.0, LM.glass, 688.2, 1.6, wz)); // takeaway windows
+scene.add(boxMesh(1.6, 0.18, 18, LM.red, 688.8, 3.6, -749.2)); // red awning
+scene.add(boxMesh(0.15, 0.15, 18, LM.glowWarm, 688.9, 3.45, -749.2)); // lit strip under the awning
+for (const wz of [-756, -752, -748, -744]) scene.add(boxMesh(0.15, 1.6, 2.2, LM.glass, 688.2, 5.4, wz)); // upper windows
+for (const [tx, tz] of [[692, -755], [692, -749.2], [692, -743.5]]) { // street tables + red parasols
+  scene.add(cylMesh(0.06, 0.75, LM.steel, tx, 0.38, tz));
+  scene.add(cylMesh(0.7, 0.08, LM.white, tx, 0.78, tz));
+  const lmPara = new THREE.Mesh(new THREE.ConeGeometry(1.1, 0.7, 10), LM.red);
+  lmPara.position.set(tx, 2.0, tz); scene.add(lmPara);
+  scene.add(cylMesh(0.05, 1.4, LM.steel, tx, 1.3, tz));
+}
+scene.add(cylMesh(0.9, 1.6, LM.steel, 679, 8.2, -752)); // roof water tank
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 685, 7.6, -745)); // roof AC unit
+lmSignPlane(15, 2.4, lmTextTex(640, 112, (g, w, h) => {
+  g.fillStyle = '#b03a2e'; g.fillRect(0, 0, w, h);
+}), 688.3, 5.2, -749.2, Math.PI / 2);
+lmObb(682, -749.2, 6, 9, 0, 7);
+
+/* 15 — كافيتريا الزعيم (POI merge, 2026-12-17; OSM cafe pin on شارع الثورة).
+   No reference for this cafe's look was found (web results are other
+   towns' الزعيم cafes), so this is a clean cafe archetype in category
+   colours: cream walls, green fascia band + green awning, glazed front,
+   outdoor tables with green parasols. Front faces -z (north, toward the
+   street). Model centre = pin. */
+scene.add(boxMesh(16, 6.5, 10, LM.cream, 62.4, 3.25, 707.3));
+scene.add(boxMesh(16.5, 0.4, 10.5, LM.roofDark, 62.4, 6.7, 707.3)); // roof slab
+scene.add(boxMesh(16, 3.2, 0.4, LM.green, 62.4, 1.6, 702.1)); // ground-floor band
+scene.add(boxMesh(2.2, 2.6, 0.15, LM.roofDark, 62.4, 1.3, 702.0)); // door
+for (const wx of [56, 69]) scene.add(boxMesh(3.0, 2.0, 0.15, LM.glass, wx, 1.6, 702.0)); // windows
+scene.add(boxMesh(16, 0.18, 1.5, LM.green, 62.4, 3.6, 701.5)); // green awning
+scene.add(boxMesh(16, 0.15, 0.15, LM.glowWarm, 62.4, 3.45, 701.5)); // lit strip under the awning
+for (const [tx, tz] of [[57, 699.5], [68, 699.5]]) { // outdoor tables + green parasols
+  scene.add(cylMesh(0.06, 0.75, LM.steel, tx, 0.38, tz));
+  scene.add(cylMesh(0.7, 0.08, LM.white, tx, 0.78, tz));
+  const lmPara = new THREE.Mesh(new THREE.ConeGeometry(1.1, 0.7, 10), LM.green);
+  lmPara.position.set(tx, 2.0, tz); scene.add(lmPara);
+  scene.add(cylMesh(0.05, 1.4, LM.steel, tx, 1.3, tz));
+}
+scene.add(cylMesh(0.9, 1.6, LM.steel, 58, 7.6, 709)); // roof water tank
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 67, 7.1, 705)); // roof AC unit
+lmSignPlane(12, 2.0, lmTextTex(512, 96, (g, w, h) => {
+  g.fillStyle = '#2e8b57'; g.fillRect(0, 0, w, h);
+}), 62.4, 5.0, 702.0, Math.PI);
+lmObb(62.4, 707.3, 8, 5, 0, 7);
+
+/* 16 — أولاد رجب (POI merge, 2026-12-17; OSM supermarket pin).
+   Researched: one of Egypt's biggest supermarket chains (75 branches).
+   No photo of the Mahalla branch's facade was found, so this is a chain-
+   colour archetype: big white box, blue fascia + blue awning, wide glass
+   front, red trim stripe under the fascia. The pin sits 1.2 m from
+   شارع 23 يوليو's edge (the wide diagonal street WEST of the pin), so the
+   model centre is ~13 m EAST of the pin (854) with its front facing -x
+   (west, toward the street). */
+scene.add(boxMesh(12, 7, 16, LM.white, 854, 3.5, -712));
+scene.add(boxMesh(12.5, 0.4, 16.5, LM.roofDark, 854, 7.2, -712)); // roof slab
+scene.add(boxMesh(0.4, 2.2, 15, LM.blue, 847.9, 5.0, -712)); // sign fascia band
+scene.add(boxMesh(0.4, 0.5, 15, LM.red, 847.9, 3.7, -712)); // red trim stripe
+for (const wz of [-718, -714.5, -709.5, -706]) scene.add(boxMesh(0.15, 2.6, 3.0, LM.glass, 847.8, 1.8, wz)); // glass front
+scene.add(boxMesh(0.15, 2.8, 2.4, LM.roofDark, 847.8, 1.4, -712)); // door
+scene.add(boxMesh(1.6, 0.18, 16, LM.blue, 847.3, 3.6, -712)); // awning
+scene.add(boxMesh(0.15, 0.15, 16, LM.glowWarm, 847.2, 3.45, -712)); // lit strip under the awning
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 851, 7.6, -716)); // roof AC unit
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 857, 7.6, -708)); // roof AC unit
+lmSignPlane(13, 2.4, lmTextTex(576, 112, (g, w, h) => {
+  g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
+}), 847.6, 5.0, -712, -Math.PI / 2);
+lmObb(854, -712, 6, 8, 0, 7);
+
+/* 17 — ماركت القدس (POI merge, 2026-12-17; junction pin الجمهورية × المصرف,
+   approximate — see tools/poi-review.json). The pin IS the junction, so the
+   model sits on the NE corner: centre (-510, 2050), ~40 m NE of the pin
+   (same shift precedent as Esnawy/Fathallah, larger here because the pin
+   is on the asphalt and شارع عبد الواحد ابو الليف clips the corner
+   further north). Clean supermarket archetype: white box, blue fascia +
+   awning, glass front. Front faces +z (south, toward شارع عبد الحميد الجمل). */
+scene.add(boxMesh(16, 6.5, 10, LM.white, -510, 3.25, 2050));
+scene.add(boxMesh(16.5, 0.4, 10.5, LM.roofDark, -510, 6.7, 2050)); // roof slab
+scene.add(boxMesh(15, 2.2, 0.4, LM.blue, -510, 5.0, 2055.1)); // sign fascia band
+for (const wx of [-516, -510, -504]) scene.add(boxMesh(3.0, 2.6, 0.15, LM.glass, wx, 1.8, 2055.1)); // glass front
+scene.add(boxMesh(2.4, 2.8, 0.15, LM.roofDark, -510, 1.4, 2055.1)); // door
+scene.add(boxMesh(16, 0.18, 1.6, LM.blue, -510, 3.6, 2055.8)); // awning
+scene.add(boxMesh(16, 0.15, 0.15, LM.glowWarm, -510, 3.45, 2055.8)); // lit strip under the awning
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, -515, 7.1, 2048)); // roof AC unit
+lmSignPlane(12, 2.2, lmTextTex(512, 96, (g, w, h) => {
+  g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
+}), -510, 5.0, 2055.4, 0);
+lmObb(-510, 2050, 8, 5, 0, 7);
+
+/* 18 — مستشفى المحلة الكبرى العام (POI merge, 2026-12-17; OSM hospital pin,
+   شارع البحر / امتداد 6 أكتوبر). No photo of the building was found, so
+   this is the institutional archetype the task allows: white/beige
+   multi-block (main 13 m block + 9 m wing), glazed floor strips, entrance
+   canopy, and a green-cross SYMBOL (two boxes + white backing — a shape,
+   not text) on the west face. Front faces -x (west, toward شارع 23 يوليو,
+   the nearest named road — the pin is ~65 m from any road, deep in the
+   hospital grounds, like the stadium). Model centre = pin. */
+scene.add(boxMesh(24, 13, 36, LM.white, 733.9, 6.5, -469.1)); // main block
+scene.add(boxMesh(24.5, 0.5, 36.5, LM.concrete, 733.9, 13.2, -469.1)); // roof slab
+scene.add(boxMesh(16, 9, 20, LM.concrete, 754, 4.5, -469.1)); // east wing
+scene.add(boxMesh(16.5, 0.4, 20.5, LM.roofDark, 754, 9.2, -469.1)); // wing roof slab
+for (const wy of [3.5, 7, 10.5]) scene.add(boxMesh(0.15, 1.4, 30, LM.glass, 721.8, wy, -469.1)); // glazed floor strips, west face
+scene.add(boxMesh(0.4, 1.6, 20, LM.green, 721.8, 8.0, -469.1)); // green fascia band, west face
+scene.add(boxMesh(0.2, 4.5, 4.5, LM.white, 721.7, 11.5, -469.1)); // cross backing panel
+scene.add(boxMesh(0.25, 4, 1.2, LM.green, 721.6, 11.5, -469.1)); // cross, vertical bar
+scene.add(boxMesh(0.25, 1.2, 4, LM.green, 721.6, 11.5, -469.1)); // cross, horizontal bar
+scene.add(boxMesh(6, 0.3, 10, LM.canopy, 719, 3.4, -469.1)); // entrance canopy
+for (const cz of [-473, -465]) scene.add(cylMesh(0.15, 3.4, LM.steel, 716.5, 1.7, cz)); // canopy columns
+scene.add(boxMesh(2.4, 2.8, 0.15, LM.roofDark, 721.9, 1.4, -469.1)); // entrance door
+scene.add(cylMesh(0.9, 1.6, LM.steel, 728, 14.1, -478)); // roof water tank
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 740, 13.6, -460)); // roof AC unit
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 754, 9.6, -462)); // wing AC unit
+lmObb(733.9, -469.1, 12, 18, 0, 13);
+lmObb(754, -469.1, 8, 10, 0, 9);
 
 /* ------------------------------------------------------------------ player */
 const player = { x: 0, z: 0, ang: 0, speed: 0, wheelSpin: 0, bump: 0 };
@@ -3896,7 +4069,7 @@ function pickupFare() {
      Phase 3: if the dropoff is near a listed destination, name the place
      (e.g. «مول الشيشيني») instead of the street. */
   const destPlace = nearestDestination(p.x, p.z, 120);
-  game.destName = destPlace ? destPlace.name : nearestNamedStreet(p.x, p.z, 300);
+  game.destName = destPlace ? destLabel(destPlace) : nearestNamedStreet(p.x, p.z, 300);
   const D = diffParams();
   /* Phase 6 — passenger mood: hurried tightens the timer but pays +6 tip,
      relaxed loosens the timer. */
@@ -4770,6 +4943,7 @@ if (location.hash.indexOf('dev') >= 0) {
   window.__nearestWaiting = nearestWaiting;
   window.__tour = () => tour;
   window.__tourStops = TOUR_STOPS;
+  window.__destLabel = destLabel; /* POI merge — fare category label */
   window.__compass = () => ({ heading: headingDeg(), nearest: nearestLandmarks(3) });
   window.__keys = keys;
   window.__steer = () => steer;
@@ -5161,7 +5335,9 @@ let mmTick = 0;
 const LM_COLOR = {
   mosque: '#9fb8ff', mall: '#ff9f68', train_station: '#ffd479', bus_station: '#e0aaff',
   stadium: '#7ee0a8', clock_tower: '#ff8f80', square: '#e8e8e8', restaurant: '#ff7a6b',
-  supermarket: '#6bc5ff', dairy: '#fff3b0', workspace: '#b8b0ff', club: '#8fe6c0'
+  supermarket: '#6bc5ff', dairy: '#fff3b0', workspace: '#b8b0ff', club: '#8fe6c0',
+  cafe: '#d8a860', fast_food: '#ff7a6b', hospital: '#5ad08a', cinema: '#e08aff',
+  pitch: '#7ed67e'
 };
 function lmIcon(c, cat, x, z, s) {
   const col = LM_COLOR[cat] || '#ffffff';
@@ -5202,13 +5378,34 @@ function lmIcon(c, cat, x, z, s) {
     c.beginPath(); c.arc(0, -h * 0.55, h * 0.1, 0, TAU); c.fillStyle = col; c.fill();
   } else if (cat === 'square') {
     c.beginPath(); c.moveTo(0, -h * 0.8); c.lineTo(h * 0.8, 0); c.lineTo(0, h * 0.8); c.lineTo(-h * 0.8, 0); c.closePath(); c.fill();
-  } else if (cat === 'restaurant') {
-    /* plate + fork prongs */
+  } else if (cat === 'restaurant' || cat === 'fast_food') {
+    /* plate + fork prongs (fast_food shares the restaurant plate) */
     c.beginPath(); c.arc(0, h * 0.15, h * 0.6, 0, TAU); c.stroke();
     c.beginPath(); c.arc(0, h * 0.15, h * 0.18, 0, TAU); c.fill();
     c.beginPath();
     for (const fx of [-0.45, 0, 0.45]) { c.moveTo(fx * h, -h * 0.9); c.lineTo(fx * h, -h * 0.45); }
     c.stroke();
+  } else if (cat === 'cafe') {
+    /* cup + handle + steam */
+    c.beginPath(); c.arc(0, h * 0.25, h * 0.5, 0, Math.PI); c.fill();
+    c.fillRect(-h * 0.5, h * 0.2, h * 1.0, h * 0.45);
+    c.beginPath(); c.arc(h * 0.62, h * 0.4, h * 0.28, -Math.PI / 2, Math.PI / 2); c.stroke();
+    c.beginPath();
+    for (const sx of [-0.25, 0.25]) { c.moveTo(sx * h, -h * 0.5); c.quadraticCurveTo(sx * h + h * 0.2, -h * 0.7, sx * h, -h * 0.9); }
+    c.stroke();
+  } else if (cat === 'hospital') {
+    /* cross symbol */
+    c.fillRect(-h * 0.22, -h * 0.8, h * 0.44, h * 1.6);
+    c.fillRect(-h * 0.8, -h * 0.22, h * 1.6, h * 0.44);
+  } else if (cat === 'cinema') {
+    /* screen + play triangle */
+    c.fillRect(-h * 0.8, -h * 0.7, h * 1.6, h * 1.0);
+    c.fillStyle = '#171420';
+    c.beginPath(); c.moveTo(-h * 0.15, -h * 0.45); c.lineTo(-h * 0.15, h * 0.05); c.lineTo(h * 0.35, -h * 0.2); c.closePath(); c.fill();
+  } else if (cat === 'pitch') {
+    /* ball: circle + pentagon dot */
+    c.beginPath(); c.arc(0, 0, h * 0.7, 0, TAU); c.stroke();
+    c.beginPath(); c.arc(0, 0, h * 0.22, 0, TAU); c.fill();
   } else if (cat === 'supermarket') {
     /* basket */
     c.beginPath(); c.moveTo(-h * 0.6, -h * 0.2); c.lineTo(h * 0.6, -h * 0.2);

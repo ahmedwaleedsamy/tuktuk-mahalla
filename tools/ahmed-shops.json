@@ -1,1 +1,68 @@
-{"_readme":"Ahmed's own shop / restaurant / cafe list for the Toktok El Mahalla game (Phase 2 merge path). When Ahmed sends his list, paste each place as one object in \"places\" below (copy the \"example\" entry and fill in REAL coordinates), then run: python3 build_destinations.py — the builder appends them to destinations.js with no code changes. Entries with missing/invalid coordinates are skipped with a warning, never guessed. No Google Maps data: coordinates must come from Ahmed himself or from OSM, never extracted from Google Maps.","example":{"category":"shop","id":"example-shop","lat":30.9772,"lon":31.17158,"name":"محل مثال","source":"EXAMPLE ONLY — do not ship; copy this shape into \"places\" with real coordinates","verified":true},"format":{"category":"one of: restaurant, cafe, fast_food, shop, supermarket, pharmacy, bank, fuel, hospital, school, mosque, church, mall, club, square, train_station, bus_station, stadium, clock_tower, dairy, workspace","id":"unique slug, lowercase, hyphens only — e.g. \"kfc-qawatli\" (must not duplicate an id already in build_destinations.py)","lat":"latitude in decimal degrees, e.g. 30.9772","lon":"longitude in decimal degrees, e.g. 31.17158","name":"display name in Arabic, as it should appear in the game — e.g. \"كنتاكي\"","source":"optional — where the coords came from, e.g. \"Ahmed's list, 2026-12-17\" (default: \"Ahmed's list (tools/ahmed-shops.json)\")","verified":"optional — true when Ahmed confirmed the exact spot (default true: his own pins are trusted)"},"places":[]}
+{
+  "_readme": "Ahmed's own shop / restaurant / cafe list for the Toktok El Mahalla game (Phase 2 merge path). When Ahmed sends his list, paste each place as one object in \"places\" below (copy the \"example\" entry and fill in REAL coordinates), then run: python3 build_destinations.py — the builder appends them to destinations.js with no code changes. Entries with missing/invalid coordinates are skipped with a warning, never guessed. No Google Maps data: coordinates must come from Ahmed himself or from OSM, never extracted from Google Maps.",
+  "example": {
+    "category": "shop",
+    "id": "example-shop",
+    "lat": 30.9772,
+    "lon": 31.17158,
+    "name": "محل مثال",
+    "source": "EXAMPLE ONLY — do not ship; copy this shape into \"places\" with real coordinates",
+    "verified": true
+  },
+  "format": {
+    "category": "one of: restaurant, cafe, fast_food, shop, supermarket, pharmacy, bank, fuel, hospital, school, mosque, church, mall, club, square, train_station, bus_station, stadium, clock_tower, dairy, workspace, cinema, pitch",
+    "id": "unique slug, lowercase, hyphens only — e.g. \"kfc-qawatli\" (must not duplicate an id already in build_destinations.py)",
+    "lat": "latitude in decimal degrees, e.g. 30.9772",
+    "lon": "longitude in decimal degrees, e.g. 31.17158",
+    "name": "display name in Arabic, as it should appear in the game — e.g. \"كنتاكي\"",
+    "source": "optional — where the coords came from, e.g. \"Ahmed's list, 2026-12-17\" (default: \"Ahmed's list (tools/ahmed-shops.json)\")",
+    "verified": "optional — true when Ahmed confirmed the exact spot (default true: his own pins are trusted)"
+  },
+  "places": [
+    {
+      "id": "baghl",
+      "name": "مطاعم البغل الكبرى",
+      "category": "fast_food",
+      "lat": 30.9791778,
+      "lon": 31.1755668,
+      "source": "OSM POI exact name match 'مطاعم البغل الكبرى' (fast_food), tools/overpass-pois.json (Geofabrik extract) — Ahmed's list 2026-12-17",
+      "verified": true
+    },
+    {
+      "id": "zaeim-cafe",
+      "name": "كافيتريا الزعيم",
+      "category": "cafe",
+      "lat": 30.9660012,
+      "lon": 31.1689535,
+      "source": "OSM POI exact name match 'كافيتريا الزعيم' (cafe), tools/overpass-pois.json (Geofabrik extract) — Ahmed's list 2026-12-17",
+      "verified": true
+    },
+    {
+      "id": "awlad-ragab",
+      "name": "أولاد رجب",
+      "category": "supermarket",
+      "lat": 30.9788409,
+      "lon": 31.1771092,
+      "source": "OSM POI exact name match 'سوبر ماركت اولاد رجب' (supermarket), tools/overpass-pois.json (Geofabrik extract) — Ahmed's list 2026-12-17",
+      "verified": true
+    },
+    {
+      "id": "quds-market",
+      "name": "ماركت القدس",
+      "category": "supermarket",
+      "lat": 30.9535477,
+      "lon": 31.1626888,
+      "source": "Junction of شارع الجمهورية × شارع المصرف computed from OSM polylines in tools/overpass-geofabrik.json (single intersection) — approximate corner pin — Ahmed's list 2026-12-17",
+      "verified": false
+    },
+    {
+      "id": "mahalla-general-hospital",
+      "name": "مستشفى المحلة الكبرى العام",
+      "category": "hospital",
+      "lat": 30.9766441,
+      "lon": 31.1759901,
+      "source": "OSM POI exact name match 'مستشفى المحلة الكبرى العام' (hospital), tools/overpass-pois.json — APPROXIMATE pin: conflicts with a Meta pin 30.9749,31.1678 recorded in landmarks-research.md; OSM agrees with the geocoder 30.9765,31.1759; Ahmed to confirm",
+      "verified": true
+    }
+  ]
+}

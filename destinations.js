@@ -176,5 +176,60 @@ const DESTINATIONS = [
     "z": 1564.6,
     "source": "Ahmed's coords, 2026-12-16",
     "verified": true
+  },
+  {
+    "id": "baghl",
+    "name": "مطاعم البغل الكبرى",
+    "category": "fast_food",
+    "lat": 30.9791778,
+    "lon": 31.1755668,
+    "x": 693.5,
+    "z": -749.2,
+    "source": "OSM POI exact name match 'مطاعم البغل الكبرى' (fast_food), tools/overpass-pois.json (Geofabrik extract) — Ahmed's list 2026-12-17",
+    "verified": true
+  },
+  {
+    "id": "zaeim-cafe",
+    "name": "كافيتريا الزعيم",
+    "category": "cafe",
+    "lat": 30.9660012,
+    "lon": 31.1689535,
+    "x": 62.4,
+    "z": 707.3,
+    "source": "OSM POI exact name match 'كافيتريا الزعيم' (cafe), tools/overpass-pois.json (Geofabrik extract) — Ahmed's list 2026-12-17",
+    "verified": true
+  },
+  {
+    "id": "awlad-ragab",
+    "name": "أولاد رجب",
+    "category": "supermarket",
+    "lat": 30.9788409,
+    "lon": 31.1771092,
+    "x": 840.7,
+    "z": -712.0,
+    "source": "OSM POI exact name match 'سوبر ماركت اولاد رجب' (supermarket), tools/overpass-pois.json (Geofabrik extract) — Ahmed's list 2026-12-17",
+    "verified": true
+  },
+  {
+    "id": "quds-market",
+    "name": "ماركت القدس",
+    "category": "supermarket",
+    "lat": 30.9535477,
+    "lon": 31.1626888,
+    "x": -535.5,
+    "z": 2083.9,
+    "source": "Junction of شارع الجمهورية × شارع المصرف computed from OSM polylines in tools/overpass-geofabrik.json (single intersection) — approximate corner pin — Ahmed's list 2026-12-17",
+    "verified": false
+  },
+  {
+    "id": "mahalla-general-hospital",
+    "name": "مستشفى المحلة الكبرى العام",
+    "category": "hospital",
+    "lat": 30.9766441,
+    "lon": 31.1759901,
+    "x": 733.9,
+    "z": -469.1,
+    "source": "OSM POI exact name match 'مستشفى المحلة الكبرى العام' (hospital), tools/overpass-pois.json — APPROXIMATE pin: conflicts with a Meta pin 30.9749,31.1678 recorded in landmarks-research.md; OSM agrees with the geocoder 30.9765,31.1759; Ahmed to confirm",
+    "verified": true
   }
 ];
