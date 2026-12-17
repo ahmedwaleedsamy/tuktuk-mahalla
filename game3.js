@@ -5933,7 +5933,7 @@ loadMusic();
    Ahmed's own photos only — never ship press/publisher photos (see
    photos/README.md). Drop files in photos/ and the game picks them up;
    when a file is missing nothing happens and the default look stays.
-   - photos/start-bg.jpg : start-screen background (dimmed by a dark overlay)
+   - photos/mahalla-aerial.jpg : start-screen background (dimmed by a dark overlay) — Ahmed's own aerial photo of the Mahalla textile company complex with the clock tower (2026-12-17); replaced the old CC BY night-canal photo (photos/start-bg.jpg, still in the repo)
    - photos/billboard.jpg : in-3D billboard beside the road at the spawn
      point, facing the road. Reposition by editing BILLBOARD_* below. */
 (function optionalPhotos() {
@@ -5941,12 +5941,12 @@ loadMusic();
   img.onload = () => {
     const s = $('start');
     if (!s) return;
-    s.style.backgroundImage = 'linear-gradient(rgba(10,8,14,.55),rgba(10,8,14,.88)), url(photos/start-bg.jpg)';
+    s.style.backgroundImage = 'linear-gradient(rgba(10,8,14,.55),rgba(10,8,14,.88)), url(photos/mahalla-aerial.jpg)';
     s.style.backgroundSize = 'cover';
     s.style.backgroundPosition = 'center';
   };
   img.onerror = () => {};
-  img.src = 'photos/start-bg.jpg';
+  img.src = 'photos/mahalla-aerial.jpg';
 
   const BILLBOARD_W = 6, BILLBOARD_H = 3.5, BILLBOARD_FWD = 6, BILLBOARD_SIDE = 7, BILLBOARD_Y = 2.4;
   new THREE.TextureLoader().load('photos/billboard.jpg', (tex) => {
