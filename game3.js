@@ -103,22 +103,18 @@ function savePlayer() {
    NEVER store passwords here: Firebase Auth handles them. No
    service-account keys anywhere — the web apiKey is a public identifier;
    security comes from the Firestore rules (NOTES.md, Phase 4). */
-let FIREBASE_CONFIG = null;
-/* Ahmed: paste the firebaseConfig object from the Firebase console here
-   (Project settings -> General -> Your apps -> Web) and the game connects
-   with no other code change. It looks like this:
-   FIREBASE_CONFIG = {
-     apiKey: "AIza…",
-     authDomain: "toktuk-mahalla.firebaseapp.com",
-     projectId: "toktuk-mahalla",
-     storageBucket: "toktuk-mahalla.firebasestorage.app",
-     messagingSenderId: "123456789012",
-     appId: "1:123456789012:web:abcdef…"
-   };
-   Setup steps (full text in NOTES.md, Phase 4): create project
-   "toktuk-mahalla", enable Google + Email/Password sign-in, authorise
-   domain ahmedwaleedsamy.github.io, create Firestore in eur3, publish
-   the players/{uid} own-document-only rules. */
+/* Firebase project created 2026-12-17 (Spark, free): toktuk-mahalla,
+   eur3, players collection + own-document-only rules, web app toktuk-web.
+   Config wired in 2026-12-17. The web apiKey is a public identifier by
+   Firebase design — security comes from the Firestore rules (NOTES.md). */
+let FIREBASE_CONFIG = {
+  apiKey: "AIzaSyC8ulX2Bm-uJQOTUpD5WQxwFj1xmTvnzxY",
+  authDomain: "toktuk-mahalla.firebaseapp.com",
+  projectId: "toktuk-mahalla",
+  storageBucket: "toktuk-mahalla.firebasestorage.app",
+  messagingSenderId: "967866322828",
+  appId: "1:967866322828:web:99f3a2642aee89f1f550a9"
+};
 const FB_SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
 let fbApp = null, fbAuth = null, fbDb = null, fbUser = null, fbMods = null;
 /* off = no config · loading = SDK importing · ready = configured, signed
