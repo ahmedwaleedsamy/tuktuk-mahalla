@@ -11,8 +11,8 @@
     "projection": "x=(lon-31.1683)*95430, z=(30.9724-lat)*110540 (same as streets.js / build_destinations.py)",
     "counts": {
       "total": 119,
-      "located": 5,
-      "needs_review": 107,
+      "located": 6,
+      "needs_review": 106,
       "outside_current_map": 4,
       "duplicate": 3
     },
@@ -39,7 +39,8 @@
       "a01-shishiny": "shishiny-mall",
       "p01-ghazl-stadium": "ghazl-stadium",
       "k02-baladeya": "baladeya-club"
-    }
+    },
+    "pin_fix_2026_12_17": "Alban/Didousia corrected from Ahmed's map screenshots (Didousia 286,-536; Alban 313,-536 — south face of the complex, NOT one small building); C Square (293,-566) + Dota (304,-566) on the north face; KFC (300,-618) on Dabas street. See tools/build_destinations.py."
   },
   "places": [
     {
@@ -48,12 +49,12 @@
       "category": "restaurant",
       "address": "17 شارع شكري القوتلي",
       "source": "Yellow Pages — مطاعم المحلة / Local Egypt — مطاعم المحلة (MAHALLA_POI_PROMPT.md §restaurants)",
-      "status": "needs_review",
-      "lat": null,
-      "lon": null,
-      "x": null,
-      "z": null,
-      "note": "House number 17 on a long street; no house-number layer exists. Street alone cannot pin it. (Already in KNOWN_UNPLACED as 'KFC'.)"
+      "status": "located",
+      "lat": 30.977991,
+      "lon": 31.171444,
+      "x": 300.0,
+      "z": -618.0,
+      "note": "LOCATED 2026-12-17 from Ahmed's own map screenshots: KFC | El Mahala Dabas, separate block NE on Dabas street, ~90 m NNE of Alban (300,-618). The list address 17 Shoukry El-Qawatli is misleading — it is NOT on Qawatli."
     },
     {
       "id": "r02-baghl",
@@ -1588,6 +1589,19 @@
       "x": null,
       "z": null,
       "note": "Km 3 on the Mahalla–Tanta road at بلقينا, outside the central-city map bounds — deferred; do not expand the map."
+    },
+    {
+      "id": "chat-dota",
+      "name": "Dota",
+      "category": "restaurant",
+      "address": "North face of the Alban/Didousia complex, fronting Omar Ibn El-Khattab, immediately attached to C Square",
+      "source": "Ahmed's own words 2026-12-17 — 'دوتا لازق في سي سكوير حرفيا'",
+      "status": "located",
+      "lat": 30.97752,
+      "lon": 31.171486,
+      "x": 304.0,
+      "z": -566.0,
+      "note": "LOCATED 2026-12-17 from Ahmed's words — literally attached to C Square, neighbouring unit on the north face (304,-566). Not in the 119-place list; counted outside its totals."
     }
   ]
 }

@@ -2,12 +2,14 @@
 // SEPARATE layer: place names live here, NOT in the street geometry.
 // Built by tools/build_destinations.py from verified repo sources only
 // (map-pins.md, landmarks-research.md, streets.js POIS) plus Ahmed's
-// own coords (2026-12-16) and one Meta Places listing for ألبان مشعل
-// (see the builder docstring). Ahmed's later shop list merges in from
-// tools/ahmed-shops.json automatically — see the format documented
-// there and in NOTES.md (Phase 2). No Google Maps data, no invented
-// coordinates. Entries with verified:false have only approximate (~)
-// coordinates in the research files.
+// own coords (2026-12-16) and his map screenshots + words (2026-12-17)
+// for the Alban/Didousia complex pin fix (C Square, Dota, KFC) —
+// the old Meta Places listing for ألبان مشعل is superseded by them.
+// Ahmed's later shop list merges in from tools/ahmed-shops.json
+// automatically — see the format documented there and in NOTES.md
+// (Phase 2). No Google Maps data, no invented coordinates. Entries
+// with verified:false have only approximate (~) coordinates in the
+// research files.
 // Units: lat/lon as given; x/z in game metres (x east / z south,
 // origin lat 30.9724, lon 31.1683) — same projection as streets.js.
 // Format: DESTINATIONS = [{id, name, category, lat, lon, x, z, source, verified}].
@@ -137,23 +139,23 @@ const DESTINATIONS = [
     "id": "alban-mishaal",
     "name": "ألبان مشعل",
     "category": "dairy",
-    "lat": 30.9772,
+    "lat": 30.977249,
     "lon": 31.17158,
     "x": 313.0,
-    "z": -530.6,
-    "source": "Meta Places listing \"البان مشعل\" (Shokry El Quowwatly St) — APPROXIMATE pin, roadside on شارع على الشيشينى off Qawatli; NOT in OSM/Nominatim; Ahmed to confirm exact spot",
-    "verified": false
+    "z": -536.0,
+    "source": "Ahmed's map screenshots 2026-12-17 — SE corner of the complex, south face on Adel El-Refaey; the old Meta pin (30.9772, 31.17158) happened to land on the same spot",
+    "verified": true
   },
   {
     "id": "didousia",
     "name": "ديدوسيا",
     "category": "workspace",
-    "lat": 30.97725,
-    "lon": 31.171606,
-    "x": 315.5,
-    "z": -536.1,
-    "source": "Same building as ألبان مشعل (workspace above the dairy, Adel El-Rifai St off Shoukry El-Qawatli) — coords = Alban pin shifted ~6 m to the building centre; Ahmed to confirm",
-    "verified": false
+    "lat": 30.977249,
+    "lon": 31.171297,
+    "x": 286.0,
+    "z": -536.0,
+    "source": "Ahmed's map screenshots 2026-12-17 — south face of the complex, ~27 m west of Alban (NOT above the dairy as modelled before)",
+    "verified": true
   },
   {
     "id": "esnawy",
@@ -230,6 +232,39 @@ const DESTINATIONS = [
     "x": 733.9,
     "z": -469.1,
     "source": "OSM POI exact name match 'مستشفى المحلة الكبرى العام' (hospital), tools/overpass-pois.json — APPROXIMATE pin: conflicts with a Meta pin 30.9749,31.1678 recorded in landmarks-research.md; OSM agrees with the geocoder 30.9765,31.1759; Ahmed to confirm",
+    "verified": true
+  },
+  {
+    "id": "c-square",
+    "name": "C Square",
+    "category": "cafe",
+    "lat": 30.97752,
+    "lon": 31.17137,
+    "x": 293.0,
+    "z": -566.0,
+    "source": "Ahmed's map screenshots 2026-12-17 — north face of the complex, fronting Omar Ibn El-Khattab, ~50 m from Didousia",
+    "verified": true
+  },
+  {
+    "id": "dota",
+    "name": "Dota",
+    "category": "restaurant",
+    "lat": 30.97752,
+    "lon": 31.171486,
+    "x": 304.0,
+    "z": -566.0,
+    "source": "Ahmed's own words 2026-12-17 — 'دوتا لازق في سي سكوير حرفيا', immediately adjacent to C Square on the north face",
+    "verified": true
+  },
+  {
+    "id": "kfc",
+    "name": "كنتاكي",
+    "category": "fast_food",
+    "lat": 30.977991,
+    "lon": 31.171444,
+    "x": 300.0,
+    "z": -618.0,
+    "source": "Ahmed's map screenshots 2026-12-17 — 'KFC | El Mahala Dabas', separate block NE on Dabas street, ~90 m NNE of Alban; the list address '17 Shoukry El-Qawatli' is misleading",
     "verified": true
   }
 ];

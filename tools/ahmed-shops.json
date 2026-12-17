@@ -63,6 +63,33 @@
       "lon": 31.1759901,
       "source": "OSM POI exact name match 'مستشفى المحلة الكبرى العام' (hospital), tools/overpass-pois.json — APPROXIMATE pin: conflicts with a Meta pin 30.9749,31.1678 recorded in landmarks-research.md; OSM agrees with the geocoder 30.9765,31.1759; Ahmed to confirm",
       "verified": true
+    },
+    {
+      "id": "c-square",
+      "name": "C Square",
+      "category": "cafe",
+      "lat": 30.97752,
+      "lon": 31.17137,
+      "source": "Ahmed's map screenshots 2026-12-17 — north face of the complex, fronting Omar Ibn El-Khattab, ~50 m from Didousia",
+      "verified": true
+    },
+    {
+      "id": "dota",
+      "name": "Dota",
+      "category": "restaurant",
+      "lat": 30.97752,
+      "lon": 31.171486,
+      "source": "Ahmed's own words 2026-12-17 — 'دوتا لازق في سي سكوير حرفيا', immediately adjacent to C Square on the north face",
+      "verified": true
+    },
+    {
+      "id": "kfc",
+      "name": "كنتاكي",
+      "category": "fast_food",
+      "lat": 30.977991,
+      "lon": 31.171444,
+      "source": "Ahmed's map screenshots 2026-12-17 — 'KFC | El Mahala Dabas', separate block NE on Dabas street, ~90 m NNE of Alban; the list address '17 Shoukry El-Qawatli' is misleading",
+      "verified": true
     }
   ]
 }

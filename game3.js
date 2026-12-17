@@ -1343,7 +1343,7 @@ const LANDMARK_CLEAR = [
   { x: 209.9, z: 210.0, hw: 55, hd: 45, ang: 0 },      // ميدان طلعت حرب
   { x: -524.9, z: 851.2, hw: 30, hd: 90, ang: 0 },     // ميدان الشون + flyover
   { x: -1488.7, z: 2398.7, hw: 22, hd: 10, ang: 0 },   // محطة منشية البكري
-  { x: 315.5, z: -536.1, hw: 14, hd: 12, ang: 0 },     // ألبان مشعل + ديدوسيا (one building, Task 4)
+  { x: 298, z: -551, hw: 33, hd: 21, ang: 0 },        // Alban/Didousia complex (pin fix 2026-12-17): whole block E of Qawatli, Adel El-Refaey (S) to Omar Ibn El-Khattab (N); south face Locals/Didousia/MR.X/Alban, north face C Square/Dota — replaces the old single-building rect
   { x: 489, z: -345, hw: 15, hd: 12, ang: 0 },         // مطعم الاسناوي (Task 4)
   { x: -17.5, z: 1572.5, hw: 16, hd: 13, ang: 0 },     // سوبر ماركت فتح الله (Task 4)
   /* POI merge (2026-12-17): the 5 newly located places, models 14–18 below.
@@ -1359,7 +1359,8 @@ const LANDMARK_CLEAR = [
   { x: 62.4, z: 707.3, hw: 12, hd: 10, ang: 0 },       // كافيتريا الزعيم
   { x: 854, z: -712.0, hw: 12, hd: 14, ang: 0 },       // أولاد رجب (model ~13 m E of pin)
   { x: -510, z: 2050, hw: 12, hd: 10, ang: 0 },        // ماركت القدس (model on the NE corner of the junction)
-  { x: 733.9, z: -469.1, hw: 30, hd: 22, ang: 0 }      // مستشفى المحلة الكبرى العام (hw covers the east wing)
+  { x: 733.9, z: -469.1, hw: 30, hd: 22, ang: 0 },     // مستشفى المحلة الكبرى العام (hw covers the east wing)
+  { x: 300, z: -618, hw: 14, hd: 12, ang: 0 }         // كنتاكي (pin fix 2026-12-17): Dabas street block NE of the complex
 ];
 function inClearRect(x, z) {
   for (const r of LANDMARK_CLEAR) {
@@ -2749,12 +2750,14 @@ function hideWaitingMarkers() { for (const m of markWait) { m.visible = false; m
    - ميدان طلعت حرب (30.9705,31.1705): x=(0.0022)*95430=209.9, z=(0.0019)*110540=210.0
    - ميدان الشون + flyover (30.9647,31.1628): x=(-0.0055)*95430=-524.9, z=(0.0077)*110540=851.2
    - محطة منشية البكري (~30.9507,31.1527): x=(-0.0156)*95430=-1488.7, z=(0.0217)*110540=2398.7
-   Task 4 (2026-12-16) — three more buildings, same projection:
-   - ألبان مشعل + ديدوسيا (Meta Places pin 30.9772,31.17158, APPROXIMATE):
-     x=(0.00328)*95430=313.0, z=(-0.0048)*110540=-530.6 (shop front); the
-     building centre sits ~6 m behind it at (315.5,-536.1) — ديدوسيا entry.
-     Roadside on شارع على الشيشينى, just off its junction with Qawatli.
-     NOT in OSM/Nominatim; Ahmed to confirm the exact spot (see NOTES.md).
+   Task 4 (2026-12-16) — three more buildings, same projection; CORRECTED
+   by the pin fix (2026-12-17, Ahmed's own map screenshots — see below):
+   - ألبان مشعل (SE corner of the complex, south face on Adel El-Refaey):
+     pin 30.977249,31.17158 → x=313.0, z=-536.0 (verified:true); model
+     centre (315.5,-536.1). ديدوسيا is its own unit on the same face,
+     ~27 m west: pin 30.977249,31.171297 → x=286.0, z=-536.0
+     (verified:true), model centre (286,-536). The old "one building,
+     Didousia above the dairy" model (Meta Places pin) was WRONG.
    - مطعم الاسناوي (Ahmed's coords 30.975578,31.173449):
      x=(0.005149)*95430=491.4, z=(-0.003178)*110540=-351.3; building centre
      (489,-345), front on the unnamed side street off شارع الجيش. (Centre
@@ -2763,6 +2766,16 @@ function hideWaitingMarkers() { for (const m of markWait) { m.visible = false; m
      x=(-0.000144)*95430=-13.7, z=(0.014154)*110540=1564.6; building centre
      (-17.5,1572.5), front on شارع وابور النور. (Centre shifted ~8 m south
      of the pin so the NE corner clears the road's bend.)
+   Pin fix (2026-12-17, Ahmed's map screenshots + his own words):
+   - C Square cafe (north face, fronting Omar Ibn El-Khattab): pin
+     30.97752,31.17137 → x=293.0, z=-566.0 (verified:true); model centre
+     (293,-560). Dota restaurant, literally attached to C Square: pin
+     30.97752,31.171486 → x=304.0, z=-566.0 (verified:true); model centre
+     (304,-560). كنتاكي ('El Mahala Dabas', Dabas street block NE of the
+     complex — NOT on Qawatli despite the list address): pin
+     30.977991,31.171444 → x=300.0, z=-618.0 (verified:true); model centre
+     (300,-618). Short manual شارع عادل الرفاعي stub [[260,-524],[340,-524]]
+     added to streets.js so the south face is drivable (OSM has no such way).
    The Metwally minaret height is disputed (~74 m vs ~25 m) — modelled at a
    restrained ~30 m as the tallest local element. The flyover deck runs N-S;
    its real orientation is unverified. */
@@ -2998,12 +3011,11 @@ lmSignPlane(8, 1.6, lmTextTex(512, 96, (g, w, h) => {
 }), -1488.7, 1.9, 2398.7 - 2.2, 0);
 lmObb(-1488.7, 2398.7, 15, 3, 0, 2);
 
-/* 11 — ألبان مشعل (ground floor) + ديدوسيا (upper floors): ONE building,
-   Task 4. Dairy shop front on شارع على الشيشينى just off Qawatli (street
-   is SOUTH of the building, so the shop front + both signs face +z).
-   Placement is APPROXIMATE (Meta Places pin, not OSM — see header above
-   and NOTES.md): Ahmed to confirm the exact spot. Ground floor 3.5 m
-   (shop), two upper floors 3.1 m each (the workspace). */
+/* 11 — ألبان مشعل (pin fix, 2026-12-17; Ahmed's map screenshots). Dairy at
+   the SE corner of the complex (pin 313,-536, verified:true), south face on
+   Adel El-Refaey. The old model had ديدوسيا above the dairy — WRONG: the
+   workspace is its own unit ~27 m west (model 19). This building is now
+   the dairy shop + apartments above; shop front faces +z (south). */
 scene.add(boxMesh(16, 9.7, 12, LM.white, 315.5, 4.85, -536.1));
 scene.add(boxMesh(16.6, 0.4, 12.6, LM.concrete, 315.5, 9.9, -536.1)); // roof cornice
 scene.add(boxMesh(15, 1.0, 0.35, LM.blue, 315.5, 3.1, -529.95)); // shop fascia band
@@ -3013,16 +3025,12 @@ scene.add(boxMesh(15.5, 0.18, 1.3, LM.brick, 315.5, 4.05, -529.55)); // shop awn
 scene.add(boxMesh(15, 0.15, 0.15, LM.glowWarm, 315.5, 3.85, -529.5)); // P9 lit strip under the awning
 for (const wx of [310, 313.5, 317.5, 321]) scene.add(boxMesh(2.2, 1.6, 0.15, LM.glass, wx, 5.2, -530.0)); // 1st-floor windows
 for (const wx of [310, 321]) scene.add(boxMesh(2.2, 1.6, 0.15, LM.glass, wx, 8.3, -530.0)); // 2nd-floor outer windows
-scene.add(boxMesh(7, 0.25, 1.0, LM.concrete, 315.5, 6.7, -529.7)); // workspace balcony slab
 scene.add(cylMesh(0.9, 1.6, LM.steel, 312, 10.9, -538)); // roof water tank
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 319, 10.3, -534)); // roof AC unit
 for (const cx of [313.6, 317.4]) scene.add(cylMesh(0.35, 0.9, LM.white, cx, 0.45, -529.3)); // milk churns by the door
 lmSignPlane(11, 1.8, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
 }), 315.5, 3.1, -529.6, 0);
-lmSignPlane(10, 2.0, lmTextTex(512, 96, (g, w, h) => {
-  g.fillStyle = '#f4efe2'; g.fillRect(0, 0, w, h);
-}), 315.5, 7.9, -529.95, 0);
 lmObb(315.5, -536.1, 8, 6, 0, 10);
 
 /* 12 — مطعم الاسناوي (Ahmed's coords), Task 4. Restaurant on the unnamed
@@ -3200,6 +3208,126 @@ scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 740, 13.6, -460)); // roof AC unit
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 754, 9.6, -462)); // wing AC unit
 lmObb(733.9, -469.1, 12, 18, 0, 13);
 lmObb(754, -469.1, 8, 10, 0, 9);
+
+/* 19 — ديدوسيا (pin fix, 2026-12-17; Ahmed's map screenshots). The workspace
+   is its OWN unit on the south face of the complex (pin 286,-536,
+   verified:true), ~27 m WEST of Alban — NOT above the dairy as modelled
+   before. Modern 2-storey workspace front: big glass ground floor, balcony
+   on the 1st floor, roof tank + AC. Front faces +z (south, toward
+   شارع عادل الرفاعي). Model centre = pin (the road is south of the front,
+   and the front elements sit on the road edge like Alban's). */
+scene.add(boxMesh(14, 9.7, 12, LM.white, 286, 4.85, -536));
+scene.add(boxMesh(14.6, 0.4, 12.6, LM.concrete, 286, 9.9, -536)); // roof cornice
+scene.add(boxMesh(13, 1.0, 0.35, LM.cream, 286, 3.1, -529.95)); // fascia band
+scene.add(boxMesh(2.0, 2.6, 0.15, LM.roofDark, 286, 1.3, -530.0)); // entrance door
+for (const wx of [281, 291]) scene.add(boxMesh(3.2, 2.0, 0.15, LM.glass, wx, 1.4, -530.0)); // ground-floor glass
+scene.add(boxMesh(13.5, 0.18, 1.3, LM.brick, 286, 4.05, -529.55)); // entrance awning
+scene.add(boxMesh(13, 0.15, 0.15, LM.glowWarm, 286, 3.85, -529.5)); // P9-style lit strip
+for (const wx of [281.5, 290.5]) scene.add(boxMesh(2.2, 1.6, 0.15, LM.glass, wx, 5.2, -530.0)); // 1st-floor windows
+for (const wx of [281.5, 290.5]) scene.add(boxMesh(2.2, 1.6, 0.15, LM.glass, wx, 8.3, -530.0)); // 2nd-floor windows
+scene.add(boxMesh(7, 0.25, 1.0, LM.concrete, 286, 6.7, -529.7)); // workspace balcony slab
+scene.add(cylMesh(0.9, 1.6, LM.steel, 282, 10.9, -538)); // roof water tank
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 290, 10.3, -534)); // roof AC unit
+lmSignPlane(10, 2.0, lmTextTex(512, 96, (g, w, h) => {
+  g.fillStyle = '#f4efe2'; g.fillRect(0, 0, w, h);
+}), 286, 7.9, -529.95, 0);
+lmObb(286, -536, 7, 6, 0, 10);
+
+/* 20 — MR.X (pin fix, 2026-12-17; Ahmed's map screenshots). Clothing store
+   on the south face between Didousia and Alban (model centre ~300,-536,
+   interpolated along the face). MODEL ONLY — not a fare destination (its
+   pin is interpolated, not parent-given). 2-storey grey-blue shopfront,
+   glass front, awning. Front faces +z (south). */
+scene.add(boxMesh(12, 6.5, 10, LM.cream, 300, 3.25, -536));
+scene.add(boxMesh(12.5, 0.4, 10.5, LM.roofDark, 300, 6.7, -536)); // roof slab
+scene.add(boxMesh(11, 1.0, 0.35, LM.steel, 300, 3.1, -530.95)); // fascia band
+scene.add(boxMesh(2.4, 2.8, 0.15, LM.roofDark, 300, 1.4, -530.9)); // shop door
+for (const wx of [296, 304]) scene.add(boxMesh(3.0, 2.6, 0.15, LM.glass, wx, 1.8, -530.9)); // glass front
+scene.add(boxMesh(12, 0.18, 1.6, LM.steel, 300, 3.6, -530.4)); // shop awning
+scene.add(boxMesh(12, 0.15, 0.15, LM.glowWarm, 300, 3.45, -530.4)); // lit strip
+lmSignPlane(10, 2.0, lmTextTex(512, 96, (g, w, h) => {
+  g.fillStyle = '#5d6d7e'; g.fillRect(0, 0, w, h);
+}), 300, 5.0, -530.7, 0);
+lmObb(300, -536, 6, 5, 0, 7);
+
+/* 21 — C Square cafe (pin fix, 2026-12-17; Ahmed's map screenshots). North
+   face of the complex, fronting Omar Ibn El-Khattab (pin 293,-566,
+   verified:true). Cafe archetype: cream walls, orange fascia + awning,
+   glazed front, outdoor tables with orange parasols. Front faces -z
+   (north, toward the street). Model centre is 6 m south of the pin
+   (293,-560) so the front clears Omar's road edge — same shift precedent
+   as Esnawy/Fathallah/Baghl. The two north-face units are exactly
+   adjacent: C Square is 11 m wide (x 287.5–298.5) and Dota 11 m wide
+   (x 298.5–309.5), sharing the wall at x=298.5. */
+scene.add(boxMesh(11, 6.5, 10, LM.cream, 293, 3.25, -560));
+scene.add(boxMesh(11, 0.4, 10.5, LM.roofDark, 293, 6.7, -560)); // roof slab
+scene.add(boxMesh(10, 1.0, 0.35, LM.orange, 293, 3.1, -565.05)); // fascia band
+scene.add(boxMesh(2.0, 2.6, 0.15, LM.roofDark, 293, 1.3, -565.0)); // cafe door
+for (const wx of [289.5, 296.5]) scene.add(boxMesh(2.8, 2.0, 0.15, LM.glass, wx, 1.4, -565.0)); // glazed front
+scene.add(boxMesh(10.5, 0.18, 1.3, LM.orange, 293, 4.05, -565.45)); // cafe awning
+scene.add(boxMesh(10, 0.15, 0.15, LM.glowWarm, 293, 3.85, -565.5)); // P9-style lit strip
+for (const wx of [289.5, 296.5]) scene.add(boxMesh(2.0, 1.6, 0.15, LM.glass, wx, 5.2, -565.0)); // upper windows
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 289, 7.0, -558)); // roof AC unit
+lmSignPlane(9, 1.8, lmTextTex(512, 96, (g, w, h) => {
+  g.fillStyle = '#c85a2a'; g.fillRect(0, 0, w, h);
+}), 293, 3.1, -565.4, 0);
+for (const tx of [288, 297]) { // outdoor cafe tables + parasols
+  scene.add(cylMesh(0.6, 0.1, LM.roofDark, tx, 0.9, -568.5));
+  scene.add(cylMesh(0.05, 0.9, LM.steel, tx, 0.45, -568.5));
+  scene.add(cylMesh(0.9, 0.06, LM.orange, tx, 1.7, -568.5));
+  scene.add(cylMesh(0.05, 0.9, LM.steel, tx, 2.1, -568.5));
+}
+lmObb(293, -560, 5.5, 5, 0, 9);
+
+/* 22 — Dota restaurant (pin fix, 2026-12-17; Ahmed's own words — 'دوتا
+   لازق في سي سكوير حرفيا'). Immediately attached to C Square on the
+   north face (pin 304,-566, verified:true), neighbouring unit. Restaurant
+   archetype: white walls, green fascia + awning, glass front, a bit taller
+   than C Square so the two units read as separate. Front faces -z
+   (north, toward Omar Ibn El-Khattab). Model centre 6 m south of the pin
+   (304,-560), same shift as C Square; the units share the wall at
+   x=298.5 (Dota is 11 m wide, x 298.5–309.5). */
+scene.add(boxMesh(11, 7.5, 10, LM.white, 304, 3.75, -560));
+scene.add(boxMesh(11, 0.4, 10.5, LM.roofDark, 304, 7.7, -560)); // roof slab
+scene.add(boxMesh(10, 1.0, 0.35, LM.green, 304, 3.1, -565.05)); // fascia band
+scene.add(boxMesh(2.0, 2.6, 0.15, LM.roofDark, 304, 1.3, -565.0)); // restaurant door
+for (const wx of [300.5, 307.5]) scene.add(boxMesh(2.8, 2.0, 0.15, LM.glass, wx, 1.4, -565.0)); // glazed front
+scene.add(boxMesh(10.5, 0.18, 1.3, LM.green, 304, 4.05, -565.45)); // restaurant awning
+scene.add(boxMesh(10, 0.15, 0.15, LM.glowWarm, 304, 3.85, -565.5)); // P9-style lit strip
+for (const wx of [300.5, 307.5]) scene.add(boxMesh(2.0, 1.6, 0.15, LM.glass, wx, 5.2, -565.0)); // upper windows
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 301, 8.2, -558)); // roof AC unit
+lmSignPlane(9, 1.8, lmTextTex(512, 96, (g, w, h) => {
+  g.fillStyle = '#2e8b57'; g.fillRect(0, 0, w, h);
+}), 304, 3.1, -565.4, 0);
+lmObb(304, -560, 5.5, 5, 0, 9);
+
+/* 23 — كنتاكي (pin fix, 2026-12-17; Ahmed's map screenshots — 'KFC | El
+   Mahala Dabas'). Fast-food archetype in KFC red/white: white box, red
+   fascia band + awning, glass front, red roof trim. Separate block NE of
+   the complex on Dabas street (pin 300,-618, verified:true). Front faces
+   -z (north, toward the unnamed road / Dabas side). Model centre = pin:
+   the building sits in the ~10 m strip between Qawatli (west) and a long
+   diagonal unnamed residential way [[276.4,-534.1],[331.1,-680.3]] (east),
+   so a 16 m box's NE corner sits on that minor way — accepted, because
+   shifting west would put the box ON Qawatli itself (tried: centre
+   292,-618 blocks Qawatli's centreline, caught by the road-edge check).
+   Qawatli's centreline stays 6.5 m clear of the box; only the minor
+   diagonal way is partly blocked near its NE end, and players route
+   around it via Qawatli or شارع محمد دعبس. If Ahmed says the real
+   building is east of that way, move the model there. */
+scene.add(boxMesh(16, 7, 12, LM.white, 300, 3.5, -618));
+scene.add(boxMesh(16.5, 0.4, 12.5, LM.red, 300, 7.2, -618)); // red roof trim
+scene.add(boxMesh(15, 1.0, 0.35, LM.red, 300, 3.1, -624.05)); // fascia band
+scene.add(boxMesh(2.0, 2.6, 0.15, LM.roofDark, 300, 1.3, -624.0)); // entrance door
+for (const wx of [294, 306]) scene.add(boxMesh(3.2, 2.0, 0.15, LM.glass, wx, 1.4, -624.0)); // glazed front
+scene.add(boxMesh(15.5, 0.18, 1.3, LM.red, 300, 4.05, -624.45)); // red awning
+scene.add(boxMesh(15, 0.15, 0.15, LM.glowWarm, 300, 3.85, -624.5)); // P9-style lit strip
+for (const wx of [294, 298, 302, 306]) scene.add(boxMesh(2.2, 1.6, 0.15, LM.glass, wx, 5.2, -624.0)); // upper windows
+scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 296, 7.7, -616)); // roof AC unit
+lmSignPlane(11, 1.8, lmTextTex(512, 96, (g, w, h) => {
+  g.fillStyle = '#b03a2e'; g.fillRect(0, 0, w, h);
+}), 300, 3.1, -624.4, 0);
+lmObb(300, -618, 8, 6, 0, 10);
 
 /* ------------------------------------------------------------------ player */
 const player = { x: 0, z: 0, ang: 0, speed: 0, wheelSpin: 0, bump: 0 };
@@ -3817,11 +3945,13 @@ function updatePolice(dt) {
 /* ------------------------------------------------------------------ fares */
 const game = { money: 0, fares: 0, best: 0, state: 'pickup', tx: 0, tz: 0, timeLeft: 0, limit: 0, dist: 0, tripDist: 0, chaseT: 0, caughtT: 0, destName: '', fareHits: 0, mood: null, runT0: 0, waiting: [], tourPinX: 0, tourPinZ: 0, tourPinTrig: 0, warnSec: 0 };
 
-/* N1 — landmark tour (Task 5a): the 13 modelled landmark sites, built from
+/* N1 — landmark tour (Task 5a): the 20 modelled landmark sites, built from
    DESTINATIONS. نادي بلدية المحلة has no 3D model so it is not a tour stop,
-   and ألبان مشعل + ديدوسيا share one building, so they are one stop
-   («ألبان مشعل وديدوسيا» at the shop-front pin). 15 entries − 1 unmodelled
-   − 1 merged = 13 stops, each with a real 3D model to drive up to. */
+   and the two face-pairs share one building each, so they are one stop:
+   ألبان مشعل + ديدوسيا («ألبان مشعل وديدوسيا» at the shop-front pin) and
+   سي سكوير + دوتا («سي سكوير ودوتا» at the C Square pin, pin fix
+   2026-12-17). 23 entries − 1 unmodelled − 2 merged = 20 stops, each
+   with a real 3D model to drive up to. */
 /* P9 — distinct tour access (Task C): the stadium pin (420,1320) and the
    clock-tower pin (353.1,1260.2) both resolve through nearestRoad to the
    same factory-gate road point (190,1198) on شارع محمد حسين, so the tour
@@ -3836,10 +3966,12 @@ const TOUR_ACCESS = {
   'ghazl-stadium': { ax: 330, az: 1510 }
 };
 const TOUR_STOPS = (typeof DESTINATIONS !== 'undefined' ? DESTINATIONS : [])
-  .filter((d) => d.id !== 'baladeya-club' && d.id !== 'didousia')
+  .filter((d) => d.id !== 'baladeya-club' && d.id !== 'didousia' && d.id !== 'dota')
   .map((d) => {
     const base = d.id === 'alban-mishaal'
       ? { id: 'alban-didousia', name: 'ألبان مشعل وديدوسيا', category: d.category, x: d.x, z: d.z }
+      : d.id === 'c-square'
+      ? { id: 'c-square-dota', name: 'سي سكوير ودوتا', category: d.category, x: d.x, z: d.z }
       : { id: d.id, name: d.name, category: d.category, x: d.x, z: d.z };
     return TOUR_ACCESS[base.id] ? { ...base, ...TOUR_ACCESS[base.id] } : base;
   });

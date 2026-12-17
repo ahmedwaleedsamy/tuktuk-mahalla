@@ -9,12 +9,16 @@ comes from an already-verified source in the repo:
   * streets.js POIS — the same two confirmed pins (New Station, El-Shami).
   * Ahmed's own coordinates, given 2026-12-16 — مطعم الاسناوي and
     سوبر ماركت فتح الله (verified:true).
-  * A Meta Places listing found by web search (2026-12-16) — ألبان مشعل
-    (30.9772, 31.17158, Shokry El Quowwatly St). NOT in OSM/Nominatim and
-    NOT confirmed by Ahmed, so verified:false and flagged in NOTES.md for
-    him to correct. ديدوسيا is the workspace in the SAME building (above
-    the dairy), so its coords are the Alban pin shifted to the building
-    centre — also verified:false, same flag.
+  * Ahmed's own map screenshots + words (2026-12-17) — ألبان مشعل and
+    ديدوسيا corrected: the big complex EAST of Shoukry El-Qawatli between
+    Adel El-Refaey (south) and Omar Ibn El-Khattab (north). South face
+    (fronting Adel El-Refaey): Locals → Didousia → MR.X → Alban Masha'al
+    (SE corner). Didousia is ~27 m WEST of Alban along the south face —
+    NOT above the dairy as previously modelled. C Square cafe is on the
+    NORTH face (fronting Omar Ibn El-Khattab), Dota literally attached to
+    it, and KFC ("El Mahala Dabas") is a separate block NE on Dabas
+    street — NOT on Qawatli (its list address "17 Shoukry El-Qawatli"
+    is misleading). All verified:true, source = Ahmed's screenshots.
   * Ahmed's later shop/restaurant/cafe list — tools/ahmed-shops.json
     (Phase 2 merge path): entries there are appended automatically, no
     code changes. Places known by name but WITHOUT coordinates are listed
@@ -61,17 +65,16 @@ PINS = [
     ('baladeya-club', 'نادي بلدية المحلة', 'club', 30.98113, 31.17225,
      'map-pins.md §2 (north end of Shoukry El-Qawatli, ~40 m NW of the junction with El Galaa)', True),
     # Task 4 (2026-12-16) — four new destinations, all modelled in game3.js.
-    # ألبان مشعل / ديدوسيا share ONE building (dairy on the ground floor,
-    # workspace above it) on the roadside of شارع على الشيشينى, just off its
-    # junction with Shoukry El-Qawatli. Two entries at two nearby points so
-    # the fare-naming code (nearestDestination, strict <) can name either
-    # one depending on which side the dropoff lands: the dairy entry sits
-    # at the shop front (the Meta pin), the workspace entry at the building
-    # centre ~6 m behind it. Both verified:false — Ahmed to correct.
-    ('alban-mishaal', 'ألبان مشعل', 'dairy', 30.9772, 31.17158,
-     'Meta Places listing "البان مشعل" (Shokry El Quowwatly St) — APPROXIMATE pin, roadside on شارع على الشيشينى off Qawatli; NOT in OSM/Nominatim; Ahmed to confirm exact spot', False),
-    ('didousia', 'ديدوسيا', 'workspace', 30.977250, 31.171606,
-     'Same building as ألبان مشعل (workspace above the dairy, Adel El-Rifai St off Shoukry El-Qawatli) — coords = Alban pin shifted ~6 m to the building centre; Ahmed to confirm', False),
+    # CORRECTED 2026-12-17 from Ahmed's own map screenshots: ألبان مشعل /
+    # ديدوسيا are NOT one small building at the Qawatli corner — they are
+    # two units on the SOUTH face of the big complex east of Qawatli
+    # (Adel El-Refaey south, Omar Ibn El-Khattab north). South face order:
+    # Locals → Didousia (286,-536) → MR.X → Alban Masha'al (313,-536,
+    # SE corner). Didousia is ~27 m west of Alban. Both verified:true now.
+    ('alban-mishaal', 'ألبان مشعل', 'dairy', 30.977249, 31.17158,
+     "Ahmed's map screenshots 2026-12-17 — SE corner of the complex, south face on Adel El-Refaey; the old Meta pin (30.9772, 31.17158) happened to land on the same spot", True),
+    ('didousia', 'ديدوسيا', 'workspace', 30.977249, 31.171297,
+     "Ahmed's map screenshots 2026-12-17 — south face of the complex, ~27 m west of Alban (NOT above the dairy as modelled before)", True),
     ('esnawy', 'مطعم الاسناوي', 'restaurant', 30.975578, 31.173449,
      "Ahmed's coords, 2026-12-16", True),
     ('fathallah', 'سوبر ماركت فتح الله', 'supermarket', 30.958246, 31.168156,
@@ -117,7 +120,6 @@ except FileNotFoundError:
 # get a lat/lon for one (Ahmed, OSM, or a fresh Geofabrik POI extract in
 # tools/overpass-pois.json) and move it into PINS — or into ahmed-shops.json.
 KNOWN_UNPLACED = [
-    ('KFC', 'fast_food', 'listing mention, "شارع شكري القوتلي" — no coords'),
     ('البنك الأهلي', 'bank', 'listing mention, "شارع شكري القوتلي" — no coords'),
     ('كريستال عصفور', 'shop', 'listing mention, القوتلي — no coords'),
     ('مدرسة التجارة بنات', 'school', 'listing mention, القوتلي — no coords'),
@@ -253,12 +255,14 @@ header = (
     '// SEPARATE layer: place names live here, NOT in the street geometry.\n'
     '// Built by tools/build_destinations.py from verified repo sources only\n'
     '// (map-pins.md, landmarks-research.md, streets.js POIS) plus Ahmed\'s\n'
-    '// own coords (2026-12-16) and one Meta Places listing for ألبان مشعل\n'
-    '// (see the builder docstring). Ahmed\'s later shop list merges in from\n'
-    '// tools/ahmed-shops.json automatically — see the format documented\n'
-    '// there and in NOTES.md (Phase 2). No Google Maps data, no invented\n'
-    '// coordinates. Entries with verified:false have only approximate (~)\n'
-    '// coordinates in the research files.\n'
+    '// own coords (2026-12-16) and his map screenshots + words (2026-12-17)\n'
+    '// for the Alban/Didousia complex pin fix (C Square, Dota, KFC) —\n'
+    '// the old Meta Places listing for ألبان مشعل is superseded by them.\n'
+    '// Ahmed\'s later shop list merges in from tools/ahmed-shops.json\n'
+    '// automatically — see the format documented there and in NOTES.md\n'
+    '// (Phase 2). No Google Maps data, no invented coordinates. Entries\n'
+    '// with verified:false have only approximate (~) coordinates in the\n'
+    '// research files.\n'
     '// Units: lat/lon as given; x/z in game metres (x east / z south,\n'
     '// origin lat 30.9724, lon 31.1683) — same projection as streets.js.\n'
     '// Format: DESTINATIONS = [{id, name, category, lat, lon, x, z, source, verified}].\n'
