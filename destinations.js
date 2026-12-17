@@ -3,7 +3,7 @@
 // Built by tools/build_destinations.py from verified repo sources only
 // (map-pins.md, landmarks-research.md, streets.js POIS) plus Ahmed's
 // own coords (2026-12-16) and his map screenshots + words (2026-12-17)
-// for the Alban/Didousia complex pin fix (C Square, Dota, KFC) —
+// for the Alban/Dedosya complex pin fix (C Square, Dota, KFC) —
 // the old Meta Places listing for ألبان مشعل is superseded by them.
 // Ahmed's later shop list merges in from tools/ahmed-shops.json
 // automatically — see the format documented there and in NOTES.md
@@ -147,7 +147,7 @@ const DESTINATIONS = [
     "verified": true
   },
   {
-    "id": "didousia",
+    "id": "dedosya",
     "name": "ديدوسيا",
     "category": "workspace",
     "lat": 30.977249,
@@ -242,7 +242,7 @@ const DESTINATIONS = [
     "lon": 31.17137,
     "x": 293.0,
     "z": -566.0,
-    "source": "Ahmed's map screenshots 2026-12-17 — north face of the complex, fronting Omar Ibn El-Khattab, ~50 m from Didousia",
+    "source": "Ahmed's map screenshots 2026-12-17 — north face of the complex, fronting Omar Ibn El-Khattab, ~50 m from Dedosya",
     "verified": true
   },
   {

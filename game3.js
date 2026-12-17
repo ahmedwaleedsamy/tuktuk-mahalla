@@ -1339,7 +1339,7 @@ const LANDMARK_CLEAR = [
   { x: 209.9, z: 210.0, hw: 55, hd: 45, ang: 0 },      // ميدان طلعت حرب
   { x: -524.9, z: 851.2, hw: 30, hd: 90, ang: 0 },     // ميدان الشون + flyover
   { x: -1488.7, z: 2398.7, hw: 22, hd: 10, ang: 0 },   // محطة منشية البكري
-  { x: 298, z: -551, hw: 33, hd: 21, ang: 0 },        // Alban/Didousia complex (pin fix 2026-12-17): whole block E of Qawatli, Adel El-Refaey (S) to Omar Ibn El-Khattab (N); south face Locals/Didousia/MR.X/Alban, north face C Square/Dota — replaces the old single-building rect
+  { x: 298, z: -551, hw: 33, hd: 21, ang: 0 },        // Alban/Dedosya complex (pin fix 2026-12-17): whole block E of Qawatli, Adel El-Refaey (S) to Omar Ibn El-Khattab (N); south face Locals/Dedosya/MR.X/Alban, north face C Square/Dota — replaces the old single-building rect
   { x: 489, z: -345, hw: 15, hd: 12, ang: 0 },         // مطعم الاسناوي (Task 4)
   { x: -17.5, z: 1572.5, hw: 16, hd: 13, ang: 0 },     // سوبر ماركت فتح الله (Task 4)
   /* POI merge (2026-12-17): the 5 newly located places, models 14–18 below.
@@ -2753,7 +2753,7 @@ function hideWaitingMarkers() { for (const m of markWait) { m.visible = false; m
      centre (315.5,-536.1). ديدوسيا is its own unit on the same face,
      ~27 m west: pin 30.977249,31.171297 → x=286.0, z=-536.0
      (verified:true), model centre (286,-536). The old "one building,
-     Didousia above the dairy" model (Meta Places pin) was WRONG.
+     Dedosya above the dairy" model (Meta Places pin) was WRONG.
    - مطعم الاسناوي (Ahmed's coords 30.975578,31.173449):
      x=(0.005149)*95430=491.4, z=(-0.003178)*110540=-351.3; building centre
      (489,-345), front on the unnamed side street off شارع الجيش. (Centre
@@ -2810,18 +2810,33 @@ function lmSignPlane(w, h, tex, x, y, z, ry) {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
   m.position.set(x, y, z); m.rotation.y = ry || 0; scene.add(m); return m;
 }
+/* Real-name sign text (2026-12-17): Ahmed's real places carry their REAL
+   name on the sign band. Generic category words (محل/مطعم/سوبر ماركت/...)
+   stay OFF every building texture — only real names on real places. */
+function lmSign(g, w, h, text, fg) {
+  g.fillStyle = fg || '#fff';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  let size = Math.floor(h * 0.7);
+  const setF = () => { g.font = 'bold ' + size + 'px Arial, "Noto Sans Arabic", sans-serif'; };
+  setF();
+  const maxW = w * 0.92;
+  while (size > 10 && g.measureText(text).width > maxW) { size = Math.floor(size * 0.9); setF(); }
+  g.fillText(text, w / 2, h / 2 + size * 0.05);
+}
+
 function lmObb(x, z, hw, hd, ang, h) {
   const o = { x, z, hw, hd, cos: Math.cos(ang || 0), sin: Math.sin(ang || 0), h: h || 10 };
   obbs.push(o); bAdd(o);
 }
 
-/* 1 — مول الشيشيني: 3-storey glass podium + residential towers behind + plain navy sign board (no text, 2026-12-17) */
+/* 1 — مول الشيشيني: 3-storey glass podium + residential towers behind + navy sign board with the real name (names restored 2026-12-17) */
 scene.add(boxMesh(64, 2, 40, LM.concrete, 21.8, 1, -603.2));
 scene.add(boxMesh(60, 14, 36, LM.glass, 21.8, 7, -603.2));
 scene.add(boxMesh(62, 1, 38, LM.concrete, 21.8, 14.5, -603.2));
 for (const tx of [-0.2, 21.8, 43.8]) scene.add(boxMesh(16, 30, 16, LM.white, tx, 15, -633.2));
 lmSignPlane(32, 7.5, lmTextTex(512, 128, (g, w, h) => {
   g.fillStyle = '#0a1f4d'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'مول الشيشيني', '#ffffff');
 }), 21.8, 11.5, -603.2 + 18.3, 0);
 lmObb(21.8, -618, 32, 40, 0, 30);
 /* P9 — illuminated pylon sign at the mall forecourt + glow strip on the
@@ -2830,10 +2845,11 @@ scene.add(boxMesh(1.5, 20, 1.5, LM.steel, 50, 10, -582));
 scene.add(boxMesh(8, 4.5, 1, LM.steel, 50, 21, -582));
 lmSignPlane(7.5, 2, lmTextTex(512, 128, (g, w, h) => {
   g.fillStyle = '#0a1f4d'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'الشيشيني', '#ffffff');
 }), 50, 21, -581.4, 0);
 scene.add(boxMesh(62, 0.18, 0.1, LM.glowWarm, 21.8, 14.5, -584.1));
 
-/* 2 — محطة القطار: elevated platform + iconic white sign board on two poles (hall facade NOT modelled) — plain board, no text (2026-12-17) */
+/* 2 — محطة القطار: elevated platform + iconic white sign board on two poles (hall facade NOT modelled) — board with the real name (names restored 2026-12-17) */
 scene.add(boxMesh(44, 1.2, 10, LM.concrete, 66.8, 0.6, 375.8));
 scene.add(boxMesh(44, 0.8, 0.6, LM.white, 66.8, 1.6, 375.8 + 4.7));
 scene.add(boxMesh(6, 3, 4, LM.white, 66.8 + 14, 2.7, 375.8 - 2));
@@ -2841,6 +2857,7 @@ scene.add(cylMesh(0.12, 9, LM.steel, 66.8 - 4, 5.7, 375.8 - 3));
 scene.add(cylMesh(0.12, 9, LM.steel, 66.8 + 4, 5.7, 375.8 - 3));
 lmSignPlane(14, 4.3, lmTextTex(512, 160, (g, w, h) => {
   g.fillStyle = '#f4f4f4'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'محطة القطار', '#20242a');
 }), 66.8, 7.8, 375.8 - 3, 0);
 /* P9 — glow strip under the station sign so it reads at dusk */
 scene.add(boxMesh(14, 0.15, 0.15, LM.glowWarm, 66.8, 5.5, 375.8 - 2.9));
@@ -2861,9 +2878,10 @@ lmObb(-2025.1, 1801.0, 12, 5, 0, 5);
 scene.add(boxMesh(1.5, 6, 1.5, LM.concrete, -1937, 3, 1739.0 - 6));
 scene.add(boxMesh(1.5, 6, 1.5, LM.concrete, -1937, 3, 1739.0 + 6));
 scene.add(boxMesh(1.5, 1, 13.5, LM.concrete, -1937, 6.2, 1739.0));
-/* P9 — gate sign board (plain, no text) + glow strips on the canopy edges so the terminal reads at dusk */
+/* P9 — gate sign board with the real name + glow strips on the canopy edges so the terminal reads at dusk */
 lmSignPlane(8, 1.5, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'الموقف الجديد', '#ffffff');
 }), -1936.2, 6.2, 1739.0, Math.PI / 2);
 for (const cz of [1695.3, 1725.3]) scene.add(boxMesh(72, 0.14, 0.14, LM.glowWarm, -2025.1, 4.35, cz + 4.9));
 lmObb(-1937, 1739.0 - 6, 1, 1, 0, 6); lmObb(-1937, 1739.0 + 6, 1, 1, 0, 6);
@@ -2937,12 +2955,13 @@ for (const tx of [350, 395, 440, 485]) {
   const tower = new THREE.Mesh(new THREE.CylinderGeometry(8, 12, 55, 14), LM.concrete);
   tower.position.set(tx, 27.5, 1415); scene.add(tower);
 }
-/* P9 — scoreboard on the south stand so the stadium reads as a stadium (plain dark board, no text) */
+/* P9 — scoreboard on the south stand so the stadium reads as a stadium (real name on the board) */
 scene.add(boxMesh(1, 4, 1, LM.steel, 420 - 9, 14, 1375));
 scene.add(boxMesh(1, 4, 1, LM.steel, 420 + 9, 14, 1375));
 scene.add(boxMesh(20, 8, 1, LM.roofDark, 420, 17, 1375));
 lmSignPlane(18, 6, lmTextTex(512, 160, (g, w, h) => {
   g.fillStyle = '#101418'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'ستاد غزل المحلة', '#f4f4f4');
 }), 420, 17, 1375.6, 0);
 lmObb(420, 1320, 75, 55, 0, 12);
 
@@ -3001,9 +3020,10 @@ scene.add(boxMesh(0.3, 0.2, 180, LM.glowWarm, -524.9 + 7.1, 8.7, 851.2));
 scene.add(boxMesh(30, 1, 6, LM.concrete, -1488.7, 0.5, 2398.7));
 for (const [px, pz] of [[-3, -1.5], [3, -1.5], [-3, 1.5], [3, 1.5]]) scene.add(cylMesh(0.1, 2.6, LM.steel, -1488.7 + px, 1.3, 2398.7 + pz));
 scene.add(boxMesh(8, 0.3, 4, LM.steel, -1488.7, 2.7, 2398.7));
-/* P9 — station sign board (plain, no text) hanging under the shelter roof */
+/* P9 — station sign board with the real name hanging under the shelter roof */
 lmSignPlane(8, 1.6, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#f4f4f4'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'منشية البكري', '#20242a');
 }), -1488.7, 1.9, 2398.7 - 2.2, 0);
 lmObb(-1488.7, 2398.7, 15, 3, 0, 2);
 
@@ -3026,6 +3046,7 @@ scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 319, 10.3, -534)); // roof AC unit
 for (const cx of [313.6, 317.4]) scene.add(cylMesh(0.35, 0.9, LM.white, cx, 0.45, -529.3)); // milk churns by the door
 lmSignPlane(11, 1.8, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'ألبان مشعل', '#ffffff');
 }), 315.5, 3.1, -529.6, 0);
 lmObb(315.5, -536.1, 8, 6, 0, 10);
 
@@ -3050,9 +3071,11 @@ for (const [tx, tz] of [[481.5, -353.5], [496.5, -353.5]]) { // terrace tables +
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 485, 7.1, -348)); // roof AC unit
 lmSignPlane(15, 2.8, lmTextTex(640, 128, (g, w, h) => {
   g.fillStyle = '#8d2f2f'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'الاسناوي', '#ffffff');
 }), 489, 5.0, -351.25, Math.PI);
 lmSignPlane(6, 1.8, lmTextTex(320, 96, (g, w, h) => {
   g.fillStyle = '#8d2f2f'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'الاسناوي', '#ffffff');
 }), 498.15, 4.9, -345, Math.PI / 2);
 lmObb(489, -345, 9, 6, 0, 7);
 
@@ -3070,9 +3093,11 @@ scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, -23, 7.1, 1570)); // roof AC unit
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, -12, 7.1, 1575)); // roof AC unit
 lmSignPlane(16, 2.4, lmTextTex(768, 112, (g, w, h) => {
   g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'فتح الله', '#ffffff');
 }), -17.5, 5.0, 1565.1, Math.PI);
 lmSignPlane(6, 1.8, lmTextTex(320, 96, (g, w, h) => {
   g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'فتح الله', '#ffffff');
 }), -7.35, 5.0, 1572.5, Math.PI / 2);
 lmObb(-17.5, 1572.5, 10, 7, 0, 7);
 
@@ -3081,7 +3106,7 @@ lmObb(-17.5, 1572.5, 10, 7, 0, 7);
    cart in El Mahalla (1939), now a chain; busy, modest, open 24 h, with
    tables out on the street. No photo of THIS branch's facade was found,
    so the facade is a researched-informed archetype in the chain's warm
-   red/orange: 2-storey stone front, red sign band (plain, no text), red
+   red/orange: 2-storey stone front, red sign band with the real name, red
    awning, glazed takeaway front, street tables with red parasols.
    The pin sits 2.1 m from شارع الجيش's edge (the diagonal street EAST
    of the pin), so the model centre is 11.5 m WEST of the pin (682) with
@@ -3106,6 +3131,7 @@ scene.add(cylMesh(0.9, 1.6, LM.steel, 679, 8.2, -752)); // roof water tank
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 685, 7.6, -745)); // roof AC unit
 lmSignPlane(15, 2.4, lmTextTex(640, 112, (g, w, h) => {
   g.fillStyle = '#b03a2e'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'مطاعم البغل', '#ffffff');
 }), 688.3, 5.2, -749.2, Math.PI / 2);
 lmObb(682, -749.2, 6, 9, 0, 7);
 
@@ -3133,6 +3159,7 @@ scene.add(cylMesh(0.9, 1.6, LM.steel, 58, 7.6, 709)); // roof water tank
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 67, 7.1, 705)); // roof AC unit
 lmSignPlane(12, 2.0, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#2e8b57'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'كافيتريا الزعيم', '#ffffff');
 }), 62.4, 5.0, 702.0, Math.PI);
 lmObb(62.4, 707.3, 8, 5, 0, 7);
 
@@ -3156,6 +3183,7 @@ scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 851, 7.6, -716)); // roof AC unit
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 857, 7.6, -708)); // roof AC unit
 lmSignPlane(13, 2.4, lmTextTex(576, 112, (g, w, h) => {
   g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'أولاد رجب', '#ffffff');
 }), 847.6, 5.0, -712, -Math.PI / 2);
 lmObb(854, -712, 6, 8, 0, 7);
 
@@ -3176,6 +3204,7 @@ scene.add(boxMesh(16, 0.15, 0.15, LM.glowWarm, -510, 3.45, 2055.8)); // lit stri
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, -515, 7.1, 2048)); // roof AC unit
 lmSignPlane(12, 2.2, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#1f4fa0'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'ماركت القدس', '#ffffff');
 }), -510, 5.0, 2055.4, 0);
 lmObb(-510, 2050, 8, 5, 0, 7);
 
@@ -3202,6 +3231,12 @@ scene.add(boxMesh(2.4, 2.8, 0.15, LM.roofDark, 721.9, 1.4, -469.1)); // entrance
 scene.add(cylMesh(0.9, 1.6, LM.steel, 728, 14.1, -478)); // roof water tank
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 740, 13.6, -460)); // roof AC unit
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 754, 9.6, -462)); // wing AC unit
+/* Hospital name on the west fascia band (names restored 2026-12-17;
+   the hospital had no sign plane before — green cross symbol only) */
+lmSignPlane(12, 1.6, lmTextTex(640, 96, (g, w, h) => {
+  g.fillStyle = '#2e8b57'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'مستشفى المحلة العام', '#ffffff');
+}), 721.55, 8.0, -469.1, -Math.PI / 2);
 lmObb(733.9, -469.1, 12, 18, 0, 13);
 lmObb(754, -469.1, 8, 10, 0, 9);
 
@@ -3226,11 +3261,12 @@ scene.add(cylMesh(0.9, 1.6, LM.steel, 282, 10.9, -538)); // roof water tank
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 290, 10.3, -534)); // roof AC unit
 lmSignPlane(10, 2.0, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#f4efe2'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'ديدوسيا', '#20242a');
 }), 286, 7.9, -529.95, 0);
 lmObb(286, -536, 7, 6, 0, 10);
 
 /* 20 — MR.X (pin fix, 2026-12-17; Ahmed's map screenshots). Clothing store
-   on the south face between Didousia and Alban (model centre ~300,-536,
+   on the south face between Dedosya and Alban (model centre ~300,-536,
    interpolated along the face). MODEL ONLY — not a fare destination (its
    pin is interpolated, not parent-given). 2-storey grey-blue shopfront,
    glass front, awning. Front faces +z (south). */
@@ -3243,6 +3279,7 @@ scene.add(boxMesh(12, 0.18, 1.6, LM.steel, 300, 3.6, -530.4)); // shop awning
 scene.add(boxMesh(12, 0.15, 0.15, LM.glowWarm, 300, 3.45, -530.4)); // lit strip
 lmSignPlane(10, 2.0, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#5d6d7e'; g.fillRect(0, 0, w, h);
+  lmSign(g, w, h, 'MR.X', '#ffffff');
 }), 300, 5.0, -530.7, 0);
 lmObb(300, -536, 6, 5, 0, 7);
 
@@ -3266,7 +3303,8 @@ for (const wx of [289.5, 296.5]) scene.add(boxMesh(2.0, 1.6, 0.15, LM.glass, wx,
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 289, 7.0, -558)); // roof AC unit
 lmSignPlane(9, 1.8, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#c85a2a'; g.fillRect(0, 0, w, h);
-}), 293, 3.1, -565.4, 0);
+  lmSign(g, w, h, 'C Square', '#ffffff');
+}), 293, 3.1, -565.4, Math.PI); /* sign faces -z (north, toward Omar Ibn El-Khattab) — ry=0 showed the BACK of the plane, i.e. mirrored text; fixed 2026-12-17 */
 for (const tx of [288, 297]) { // outdoor cafe tables + parasols
   scene.add(cylMesh(0.6, 0.1, LM.roofDark, tx, 0.9, -568.5));
   scene.add(cylMesh(0.05, 0.9, LM.steel, tx, 0.45, -568.5));
@@ -3294,7 +3332,8 @@ for (const wx of [300.5, 307.5]) scene.add(boxMesh(2.0, 1.6, 0.15, LM.glass, wx,
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 301, 8.2, -558)); // roof AC unit
 lmSignPlane(9, 1.8, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#2e8b57'; g.fillRect(0, 0, w, h);
-}), 304, 3.1, -565.4, 0);
+  lmSign(g, w, h, 'Dota', '#ffffff');
+}), 304, 3.1, -565.4, Math.PI); /* sign faces -z (north) — ry=0 showed the BACK of the plane, i.e. mirrored text; fixed 2026-12-17 */
 lmObb(304, -560, 5.5, 5, 0, 9);
 
 /* 23 — كنتاكي (pin fix, 2026-12-17; Ahmed's map screenshots — 'KFC | El
@@ -3322,7 +3361,8 @@ for (const wx of [294, 298, 302, 306]) scene.add(boxMesh(2.2, 1.6, 0.15, LM.glas
 scene.add(boxMesh(1.0, 0.6, 0.8, LM.steel, 296, 7.7, -616)); // roof AC unit
 lmSignPlane(11, 1.8, lmTextTex(512, 96, (g, w, h) => {
   g.fillStyle = '#b03a2e'; g.fillRect(0, 0, w, h);
-}), 300, 3.1, -624.4, 0);
+  lmSign(g, w, h, 'KFC', '#ffffff');
+}), 300, 3.1, -624.4, Math.PI); /* sign faces -z (north, toward Dabas) — ry=0 showed the BACK of the plane, i.e. mirrored text; fixed 2026-12-17 */
 lmObb(300, -618, 8, 6, 0, 10);
 
 /* ------------------------------------------------------------------ player */
@@ -3965,10 +4005,10 @@ const TOUR_ACCESS = {
   'ghazl-stadium': { ax: 330, az: 1510 }
 };
 const TOUR_STOPS = (typeof DESTINATIONS !== 'undefined' ? DESTINATIONS : [])
-  .filter((d) => d.id !== 'baladeya-club' && d.id !== 'didousia' && d.id !== 'dota')
+  .filter((d) => d.id !== 'baladeya-club' && d.id !== 'dedosya' && d.id !== 'dota')
   .map((d) => {
     const base = d.id === 'alban-mishaal'
-      ? { id: 'alban-didousia', name: 'ألبان مشعل وديدوسيا', category: d.category, x: d.x, z: d.z }
+      ? { id: 'alban-dedosya', name: 'ألبان مشعل وديدوسيا', category: d.category, x: d.x, z: d.z }
       : d.id === 'c-square'
       ? { id: 'c-square-dota', name: 'سي سكوير ودوتا', category: d.category, x: d.x, z: d.z }
       : { id: d.id, name: d.name, category: d.category, x: d.x, z: d.z };

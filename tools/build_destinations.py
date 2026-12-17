@@ -12,8 +12,8 @@ comes from an already-verified source in the repo:
   * Ahmed's own map screenshots + words (2026-12-17) — ألبان مشعل and
     ديدوسيا corrected: the big complex EAST of Shoukry El-Qawatli between
     Adel El-Refaey (south) and Omar Ibn El-Khattab (north). South face
-    (fronting Adel El-Refaey): Locals → Didousia → MR.X → Alban Masha'al
-    (SE corner). Didousia is ~27 m WEST of Alban along the south face —
+    (fronting Adel El-Refaey): Locals → Dedosya → MR.X → Alban Masha'al
+    (SE corner). Dedosya is ~27 m WEST of Alban along the south face —
     NOT above the dairy as previously modelled. C Square cafe is on the
     NORTH face (fronting Omar Ibn El-Khattab), Dota literally attached to
     it, and KFC ("El Mahala Dabas") is a separate block NE on Dabas
@@ -69,11 +69,11 @@ PINS = [
     # ديدوسيا are NOT one small building at the Qawatli corner — they are
     # two units on the SOUTH face of the big complex east of Qawatli
     # (Adel El-Refaey south, Omar Ibn El-Khattab north). South face order:
-    # Locals → Didousia (286,-536) → MR.X → Alban Masha'al (313,-536,
-    # SE corner). Didousia is ~27 m west of Alban. Both verified:true now.
+    # Locals → Dedosya (286,-536) → MR.X → Alban Masha'al (313,-536,
+    # SE corner). Dedosya is ~27 m west of Alban. Both verified:true now.
     ('alban-mishaal', 'ألبان مشعل', 'dairy', 30.977249, 31.17158,
      "Ahmed's map screenshots 2026-12-17 — SE corner of the complex, south face on Adel El-Refaey; the old Meta pin (30.9772, 31.17158) happened to land on the same spot", True),
-    ('didousia', 'ديدوسيا', 'workspace', 30.977249, 31.171297,
+    ('dedosya', 'ديدوسيا', 'workspace', 30.977249, 31.171297,
      "Ahmed's map screenshots 2026-12-17 — south face of the complex, ~27 m west of Alban (NOT above the dairy as modelled before)", True),
     ('esnawy', 'مطعم الاسناوي', 'restaurant', 30.975578, 31.173449,
      "Ahmed's coords, 2026-12-16", True),
@@ -256,7 +256,7 @@ header = (
     '// Built by tools/build_destinations.py from verified repo sources only\n'
     '// (map-pins.md, landmarks-research.md, streets.js POIS) plus Ahmed\'s\n'
     '// own coords (2026-12-16) and his map screenshots + words (2026-12-17)\n'
-    '// for the Alban/Didousia complex pin fix (C Square, Dota, KFC) —\n'
+    '// for the Alban/Dedosya complex pin fix (C Square, Dota, KFC) —\n'
     '// the old Meta Places listing for ألبان مشعل is superseded by them.\n'
     '// Ahmed\'s later shop list merges in from tools/ahmed-shops.json\n'
     '// automatically — see the format documented there and in NOTES.md\n'

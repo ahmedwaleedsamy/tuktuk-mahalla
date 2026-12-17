@@ -40,7 +40,7 @@
       "p01-ghazl-stadium": "ghazl-stadium",
       "k02-baladeya": "baladeya-club"
     },
-    "pin_fix_2026_12_17": "Alban/Didousia corrected from Ahmed's map screenshots (Didousia 286,-536; Alban 313,-536 — south face of the complex, NOT one small building); C Square (293,-566) + Dota (304,-566) on the north face; KFC (300,-618) on Dabas street. See tools/build_destinations.py."
+    "pin_fix_2026_12_17": "Alban/Dedosya corrected from Ahmed's map screenshots (Dedosya 286,-536; Alban 313,-536 — south face of the complex, NOT one small building); C Square (293,-566) + Dota (304,-566) on the north face; KFC (300,-618) on Dabas street. See tools/build_destinations.py."
   },
   "places": [
     {
@@ -1594,7 +1594,7 @@
       "id": "chat-dota",
       "name": "Dota",
       "category": "restaurant",
-      "address": "North face of the Alban/Didousia complex, fronting Omar Ibn El-Khattab, immediately attached to C Square",
+      "address": "North face of the Alban/Dedosya complex, fronting Omar Ibn El-Khattab, immediately attached to C Square",
       "source": "Ahmed's own words 2026-12-17 — 'دوتا لازق في سي سكوير حرفيا'",
       "status": "located",
       "lat": 30.97752,
