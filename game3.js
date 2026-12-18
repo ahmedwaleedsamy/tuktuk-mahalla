@@ -3522,7 +3522,7 @@ const KEYCODE = { KeyW: 'gas', KeyS: 'brake', KeyA: 'left', KeyD: 'right' };
 function keyAction(e) { return KEYMAP[e.key] || KEYCODE[e.code]; }
 /* Crazy Taxi stunts (2026-12-18) — jump + drift, TWO separate controls
    (Ahmed's correction: not automatic drift, not both together).
-   Jump: J key / نط button (press — single jump, must land first).
+   Jump: Left Alt (J still works too) / نط button (press — single jump, must land first).
    Drift: Shift key / دريفت button (HOLD like a handbrake — the rear loses
    grip and the tail slides; releasing ends it). Space stays the horn:
    there is no handbrake in the game, so Space was never free to take.
@@ -3563,10 +3563,10 @@ window.addEventListener('keydown', (e) => {
   const ka = keyAction(e);
   if (ka) { setKey(ka, true); syncPadUI(); ensureAudio(); e.preventDefault(); }
   if (e.key === ' ') horn();
-  /* Stunts: J jumps; Shift held = drift (handbrake-style). e.code so the
-     Arabic keyboard layout works (KeyJ / ShiftLeft / ShiftRight are
+  /* Stunts: Left Alt (or J) jumps; Shift held = drift (handbrake-style). e.code so the
+     Arabic keyboard layout works (AltLeft / KeyJ / ShiftLeft / ShiftRight are
      layout-independent, like the WASD fallback above). */
-  if ((e.code === 'KeyJ' || e.key === 'j' || e.key === 'J') && !e.repeat) { doJump(); e.preventDefault(); }
+  if ((e.code === 'AltLeft' || e.code === 'KeyJ' || e.key === 'j' || e.key === 'J') && !e.repeat) { doJump(); e.preventDefault(); }
   if (e.key === 'Shift' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') setDrift(true);
   if ((e.key === 'p' || e.key === 'P' || e.code === 'KeyP') && !e.repeat && running) {
     if (paused) { $('paused').classList.add('hidden'); paused = false; }
