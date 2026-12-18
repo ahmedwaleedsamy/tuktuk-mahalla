@@ -1,4 +1,6 @@
 import * as THREE from './vendor/three.module.js';
+import { buildRealTuktuk, buildRealTaxi, TUKTUK, TAXI } from './vehicles-real.js';
+import { createPeople, createStreetCars, createPoliceCars } from './people-street.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -350,13 +352,13 @@ const PAINTS = [
 const VEHICLES = {
   tuk1: { id: 'tuk1', name: 'توكتوك أصفر', desc: 'توكتوكك الأصلي — متوازن', price: 0,
     speedMult: 1, steerMult: 1, kind: 'tuk',
-    seat: { x: 0.34, y: 1.3, z: -0.7 }, ground: { x: 2.1, y: 0.42, z: -0.7 }, mid: { x: 0.6, y: 0.42, z: -0.7 } },
+    seat: TUKTUK.seat, ground: TUKTUK.ground, mid: TUKTUK.mid },
   tuk2: { id: 'tuk2', name: 'توكتوك أخضر سريع', desc: 'أسرع شوية ولفّته أخف', price: 900,
     speedMult: 1.15, steerMult: 1.1, kind: 'tuk',
     seat: { x: 0.34, y: 1.3, z: -0.7 }, ground: { x: 2.1, y: 0.42, z: -0.7 }, mid: { x: 0.6, y: 0.42, z: -0.7 } },
   taxi: { id: 'taxi', name: 'تاكسي المحلة', desc: 'عربية سيدان — أسرع بكتير بس لفّتها أوسع', price: 2500,
     speedMult: 1.35, steerMult: 0.8, kind: 'taxi',
-    seat: { x: 0.35, y: 0.85, z: -0.95 }, ground: { x: 2.1, y: 0.42, z: -0.95 }, mid: { x: 0.7, y: 0.42, z: -0.95 } }
+    seat: TAXI.seat, ground: TAXI.ground, mid: TAXI.mid }
 };
 function vehDef() { return VEHICLES[PLAYER.activeVehicle] || VEHICLES.tuk1; }
 /* Effective speed/steering: difficulty base × active vehicle. Capped so the
@@ -2228,12 +2230,21 @@ const taxi = buildTaxi();
 taxi.visible = false;
 scene.add(taxi);
 
-const VEHICLE_GROUPS = { tuk1: tuktuk, tuk2, taxi };
+/* vehicles-real.js — the real Bajaj RE tuk-tuk and Mazda 929 taxi replace the
+   old procedural models for tuk1/taxi. tuk2 stays the old model (a clone of
+   the old tuktuk, per the README). The old tuktuk group is retired here so it
+   never renders as a ghost at the origin — applyVehicle only toggles
+   VEHICLE_GROUPS members, and the old group is no longer one. */
+const realTuk = buildRealTuktuk();  realTuk.visible = false;  scene.add(realTuk);
+const realTaxi = buildRealTaxi();   realTaxi.visible = false; scene.add(realTaxi);
+tuktuk.visible = false;
+const VEHICLE_GROUPS = { tuk1: realTuk, tuk2, taxi: realTaxi };
 /* Repaint the default tuk-tuk's body (matYellow is its body material — the
    canopy stays black, the taxi and the green tuk-tuk keep their own colours). */
 function applyPaint() {
   const p = PAINTS.find((x) => x.id === PLAYER.activeColor) || PAINTS[0];
   matYellow.color.setHex(p.hex);
+  realTuk.userData.bodyMaterial.color.setHex(p.hex);
 }
 /* Switch the active vehicle: group visibility, wheels/passenger/blob
    re-pointing, boarding seat coords, paint. Persists the choice. */
@@ -2414,6 +2425,11 @@ const carMesh = new THREE.InstancedMesh(toGeom(carB), new THREE.MeshStandardMate
 carMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 carMesh.frustumCulled = false;
 scene.add(carMesh);
+/* people-street.js — عربيات الشارع والموتوسيكلات (6 عربيات + 4 موتوسيكلات
+   في نفس الـ fleet، فالموتوسيكلات بتدخل المرور لوحدها) */
+const street = createStreetCars({ scene, count: CAR_N });
+for (let i = 0; i < CAR_N; i++) street.autoAssign(i);
+carMesh.visible = false;
 
 const dummy = new THREE.Object3D();
 const _cc = new THREE.Color();
@@ -2460,7 +2476,7 @@ const cars = [];
 for (let i = 0; i < 22; i++) {
   const li = pick(drivable);
   cars.push({ idx: i, li, d: rand(0, lineLen[li].total), speed: rand(4, 8), dir: Math.random() < 0.5 ? 1 : -1, node: -1, ei: -1, factor: rand(0.85, 1.15), lane: 2.2, snapAng: true, x: undefined, z: undefined, ang: 0 });
-  setInst(carMesh, i, 0, -3000, 0);
+  street.hide(i);
 }
 carMesh.instanceMatrix.needsUpdate = true;
 let PARK_N = 0;
@@ -2491,16 +2507,22 @@ const parked = []; /* parked-car positions, for collision + dev hooks */
   let slot = 22;
   for (const c of cand) {
     if (slot >= CAR_N) break;
-    setInst(carMesh, slot, c[0], c[1], c[2]);
+    street.draw(slot, c[0], c[1], c[2]);
+    /* people-street.js — the parked box follows the parked vehicle's real
+       size: a pickup (4.80 m) blocks like a pickup, a parked moto is easy
+       to pass beside. info() must be read BEFORE slot++ (it is the slot
+       that was just drawn). */
+    const info = street.info(slot);
+    const L = info.ty.def.L, Wd = info.ty.def.W;
     slot++; PARK_N++;
-    parked.push({ x: c[0], z: c[1], ang: c[2] });
+    parked.push({ x: c[0], z: c[1], ang: c[2], type: info.ty.def.id, L, W: Wd });
     /* parked cars collide like buildings: an OBB so updatePlayer's obbPush
        shoves the player out (and slows them) instead of driving through.
-       Car mesh is 1.75 wide x 4.1 long, length along its forward axis.
+       Length along its forward axis.
        NOTE the sin sign: setInst rotates with THREE rotation.y, whose
        local->world map is the mirror of the building P-convention that
        obbPush/inObb assume, so o.sin = -sin(ang) here. */
-    const po = { x: c[0], z: c[1], hw: 0.95, hd: 2.15, cos: Math.cos(c[2]), sin: -Math.sin(c[2]), h: 1.5 };
+    const po = { x: c[0], z: c[1], hw: Wd / 2 + 0.08, hd: L / 2 + 0.05, cos: Math.cos(c[2]), sin: -Math.sin(c[2]), h: 1.5 };
     obbs.push(po); bAdd(po);
   }
   carMesh.instanceMatrix.needsUpdate = true;
@@ -2640,6 +2662,14 @@ const armMesh = new THREE.InstancedMesh(toGeom(armB), new THREE.MeshStandardMate
 armMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 armMesh.frustumCulled = false;
 scene.add(armMesh);
+/* people-street.js — رجالة وستات وأطفال (6 أشكال). texFace is reused as-is
+   (same 7-cell face atlas), so the old faces stay. The old ped/leg/arm/head
+   meshes below stay in the scene but hidden — their init + colour code is
+   untouched. */
+const people = createPeople({ scene, count: PED_N, faceTex: texFace });
+for (let i = 0; i < PED_N; i++) people.autoAssign(i);
+pedMesh.visible = false; legMesh.visible = false; armMesh.visible = false;
+for (const m of headMeshes) m.visible = false;
 const HEAD_TINTS = [0xffffff, 0xf2ddd0, 0xe8c8a8, 0xdfc0a0];
 for (let i = 0; i < PED_N; i++) {
   _cc.setHex(pick(PED_COLS));
@@ -2691,6 +2721,10 @@ const policeMesh = new THREE.InstancedMesh(toGeom(policeB), new THREE.MeshStanda
 policeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 policeMesh.frustumCulled = false;
 scene.add(policeMesh);
+/* people-street.js — عربية الشرطة من نفس عيلة العربيات الستة (كورولا بيضا +
+   شريط كحلي + بار نور أحمر/أزرق). The old policeMesh stays hidden. */
+const policeCars = createPoliceCars({ scene, count: POLICE_N });
+policeMesh.visible = false;
 for (let i = 0; i < POLICE_N; i++) {
   _cc.setHex(0xf2f4f6);
   policeMesh.setColorAt(i, _cc);
@@ -2701,7 +2735,7 @@ policeMesh.instanceMatrix.needsUpdate = true;
 const police = [];
 for (let i = 0; i < POLICE_N; i++) police.push({ idx: i, x: 0, z: -3000, ang: 0, speed: 0, path: [], pi: 0, repathT: 0 });
 function hidePolice() {
-  for (const po of police) { setInst(policeMesh, po.idx, 0, -3000, 0); po.x = 0; po.z = -3000; po.path = []; po.pi = 0; }
+  for (const po of police) { policeCars.hide(po.idx); po.x = 0; po.z = -3000; po.path = []; po.pi = 0; }
   policeMesh.instanceMatrix.needsUpdate = true;
 }
 function resetPolice() {
@@ -3734,10 +3768,14 @@ const _lookV = new THREE.Vector3();
 let camInit = false;
 function updateCamera(dt) {
   const fx = Math.sin(player.ang), fz = Math.cos(player.ang);
-  const back = camClear(player.x, player.z, -fx, -fz, SET.camDist);
+  /* vehicles-real.js — the taxi is ~0.95 m longer at the rear than the
+     tuk-tuk, so the chase camera gets ~1 m more room when driving it,
+     otherwise it sits inside the trunk. */
+  const camBack = SET.camDist + (vehDef().kind === 'taxi' ? 1.0 : 0);
+  const back = camClear(player.x, player.z, -fx, -fz, camBack);
   _wantV.set(
     player.x - fx * back,
-    SET.camHeight * (0.55 + 0.45 * (back / SET.camDist)),
+    SET.camHeight * (0.55 + 0.45 * (back / camBack)),
     player.z - fz * back
   );
   _lookV.set(player.x + fx * 8.5, 2.1, player.z + fz * 8.5); /* Phase 3: 2.3 -> 2.1, closer camera looks slightly down the road */
@@ -3861,7 +3899,7 @@ function updateTraffic(dt) {
   const n = effTraffic();
   for (let i = 0; i < cars.length; i++) {
     const c = cars[i];
-    if (i >= n) { setInst(carMesh, c.idx, 0, -3000, 0); c.x = 0; c.z = -3000; continue; }
+    if (i >= n) { street.hide(c.idx); c.x = 0; c.z = -3000; continue; }
     if (!graphAdj) {
       /* Fallback when ROAD_GRAPH failed to load: the old polyline drive. */
       c.d += c.speed * dt * c.dir;
@@ -3873,7 +3911,7 @@ function updateTraffic(dt) {
       const half = LINES[c.li].w * 0.24;
       const nx = Math.cos(p.ang) * half * c.dir, nz = -Math.sin(p.ang) * half * c.dir;
       c.x = p.x + nx; c.z = p.z + nz; c.ang = c.dir > 0 ? p.ang : p.ang + Math.PI;
-      setInst(carMesh, c.idx, c.x, c.z, c.ang);
+      street.draw(c.idx, c.x, c.z, c.ang);
       continue;
     }
     if (c.node < 0) {
@@ -3883,7 +3921,7 @@ function updateTraffic(dt) {
         const rn = (Math.random() * graphNodes.length) | 0;
         if (graphAdj[rn].length) carEnterEdge(c, rn, (Math.random() * graphAdj[rn].length) | 0);
       }
-      if (c.node < 0) { setInst(carMesh, c.idx, 0, -3000, 0); continue; }
+      if (c.node < 0) { street.hide(c.idx); continue; }
       c.snapAng = true; /* fresh spawn: face the path at once */
     }
     c.d += c.speed * dt;
@@ -3919,7 +3957,7 @@ function updateTraffic(dt) {
       while (da < -Math.PI) da += TAU;
       c.ang += clamp(da, -3.5 * dt, 3.5 * dt);
     }
-    setInst(carMesh, c.idx, c.x, c.z, c.ang);
+    street.draw(c.idx, c.x, c.z, c.ang);
   }
   carMesh.instanceMatrix.needsUpdate = true;
 }
@@ -3928,11 +3966,7 @@ function updatePeds(dt) {
   for (let i = 0; i < peds.length; i++) {
     const p = peds[i];
     if (i >= n) {
-      setInst(pedMesh, p.idx, 0, -3000, 0); setInst(headMeshes[p.face], p.idx, 0, -3000, 0);
-      setLimb(legMesh, 2 * p.idx, 0, -3000, 0, 0, 0, 1, 1, 0);
-      setLimb(legMesh, 2 * p.idx + 1, 0, -3000, 0, 0, 0, 1, 1, 0);
-      setLimb(armMesh, 2 * p.idx, 0, -3000, 0, 0, 0, 1, 1, 0);
-      setLimb(armMesh, 2 * p.idx + 1, 0, -3000, 0, 0, 0, 1, 1, 0);
+      people.hide(p.idx);
       p.x = 0; p.z = -3000; continue;
     }
     /* First placement: keep the ped out of the player's view. */
@@ -3996,19 +4030,11 @@ function updatePeds(dt) {
     p.phase = (p.phase || 0) + spd * dt * 5.2;
     const bob = Math.abs(Math.sin(p.phase)) * 0.045;
     const tilt = Math.sin(p.phase) * 0.05;
-    /* The ped body was tuned so its bottom sits at ~0.18, i.e. on the OLD
-       sidewalk (0.17). The raised sidewalk is 0.11 higher, so lift peds
-       standing on it; peds that fled off the sidewalk stay at ground level. */
-    const baseY = Math.abs(lat) <= LINES[p.li].w / 2 + 3.2 ? SIDEWALK_Y - 0.17 : 0;
-    setInst(pedMesh, p.idx, p.x, p.z, ang, p.scaleY, baseY + bob, tilt, p.girth);
-    setInst(headMeshes[p.face], p.idx, p.x, p.z, ang, p.scaleY, baseY + bob, tilt, p.girth);
-    const swing = Math.sin(p.phase) * 0.55;
-    const hipY = baseY + bob + 0.55 * p.scaleY;
-    const shY = baseY + bob + 1.12 * p.scaleY;
-    setLimb(legMesh, 2 * p.idx, p.x, hipY, p.z, ang, swing, p.scaleY, p.girth, -0.11);
-    setLimb(legMesh, 2 * p.idx + 1, p.x, hipY, p.z, ang, -swing, p.scaleY, p.girth, 0.11);
-    setLimb(armMesh, 2 * p.idx, p.x, shY, p.z, ang, -swing * 0.8, p.scaleY, p.girth, -0.26);
-    setLimb(armMesh, 2 * p.idx + 1, p.x, shY, p.z, ang, swing * 0.8, p.scaleY, p.girth, 0.26);
+    /* people-street.js — the new models' feet sit at y=0 (the old body was
+       tuned so its bottom sat at ~0.18), so the ground level is the raw
+       sidewalk/asphalt height: feet ON the ground, no sinking/floating. */
+    const baseY = Math.abs(lat) <= LINES[p.li].w / 2 + 3.2 ? SIDEWALK_Y : 0.21;
+    people.pose(p.idx, p.x, p.z, ang, baseY + bob, p.scaleY, tilt, p.girth, p.phase);
   }
   pedMesh.instanceMatrix.needsUpdate = true;
   for (const m of headMeshes) m.instanceMatrix.needsUpdate = true;
@@ -4027,7 +4053,7 @@ function updatePolice(dt) {
   const n = active ? (SET.difficulty === 'hard' ? 3 : 2) : 0;
   for (let i = 0; i < POLICE_N; i++) {
     const po = police[i];
-    if (i >= n) { setInst(policeMesh, po.idx, 0, -3000, 0); po.x = 0; po.z = -3000; continue; }
+    if (i >= n) { policeCars.hide(po.idx); po.x = 0; po.z = -3000; continue; }
     po.repathT -= dt;
     const dp = Math.hypot(player.x - po.x, player.z - po.z);
     if (po.repathT <= 0 || po.pi >= po.path.length) {
@@ -4049,7 +4075,7 @@ function updatePolice(dt) {
     po.speed += clamp(target - po.speed, -8 * dt, 5 * dt);
     po.x += Math.sin(po.ang) * po.speed * dt;
     po.z += Math.cos(po.ang) * po.speed * dt;
-    setInst(policeMesh, po.idx, po.x, po.z, po.ang);
+    policeCars.draw(po.idx, po.x, po.z, po.ang);
   }
   policeMesh.instanceMatrix.needsUpdate = true;
   if (active) {
@@ -5334,6 +5360,11 @@ if (location.hash.indexOf('dev') >= 0) {
   window.__armMesh = armMesh;
   window.__hiddenFromPlayer = hiddenFromPlayer;
   window.__headMeshes = headMeshes;
+  window.__people = people; /* people-street.js fleets (models round) */
+  window.__street = street;
+  window.__policeCars = policeCars;
+  window.__realTuk = realTuk; /* vehicles-real.js models */
+  window.__realTaxi = realTaxi;
   window.__p4 = { bumps: bumpN, kiosks: kioskN, cableVerts: cablePts.length / 3, zoneAt, kioskSpots };
   window.__bld = { placed: () => placed.length, obbs: () => obbs.length, obbList: obbs, footprints: () => (typeof FOOTPRINTS !== 'undefined' ? FOOTPRINTS.length : 0), fpPlaced: () => fpPlaced, wings: () => wingN, setbacks: () => setbackN };
 }
