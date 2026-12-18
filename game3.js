@@ -334,8 +334,9 @@ $('auth-signout').addEventListener('click', () => { cloudSignOut(); });
 cloudInit();
 paintAuth();
 
-/* Garage catalogue. Prices are tuned to a shift paying ~60–90 ج (3 fares):
-   a paint job after ~2–3 shifts, the second tuk-tuk after ~13 shifts, the
+/* Garage catalogue. Prices are tuned to a shift paying ~75–130 ج (5 fares,
+   before stunt bonuses — a plain fare pays ~15–26 ج): a paint job after
+   ~2–3 shifts, the second tuk-tuk after ~13 shifts, the
    taxi after ~35 shifts. speedMult/steerMult multiply the difficulty base
    (SET.topSpeed / SET.steering) — see effTopSpeed/effSteering. */
 const PAINTS = [
@@ -2729,7 +2730,7 @@ const markDest = makeMarker(0xffd479);
 markPickup.visible = false; markDest.visible = false;
 /* One world marker per waiting passenger (green ring+pin, same look as the
    old single pickup marker). markPickup is retired — the pool uses these. */
-const markWait = [makeMarker(0x7ee0a8), makeMarker(0x7ee0a8), makeMarker(0x7ee0a8)];
+const markWait = [makeMarker(0x7ee0a8), makeMarker(0x7ee0a8), makeMarker(0x7ee0a8), makeMarker(0x7ee0a8), makeMarker(0x7ee0a8)]; /* 5 waiting passengers */
 markWait.forEach(m => { m.visible = false; });
 function hideWaitingMarkers() { for (const m of markWait) { m.visible = false; m.scale.setScalar(1); } }
 
@@ -3366,7 +3367,7 @@ lmSignPlane(11, 1.8, lmTextTex(512, 96, (g, w, h) => {
 lmObb(300, -618, 8, 6, 0, 10);
 
 /* ------------------------------------------------------------------ player */
-const player = { x: 0, z: 0, ang: 0, speed: 0, wheelSpin: 0, bump: 0 };
+const player = { x: 0, z: 0, ang: 0, speed: 0, wheelSpin: 0, bump: 0, jumpY: 0, jumpV: 0, slide: 0 };
 /* Phase 2 — spawn ON شارع شكري القوتلي at its south end (Ahmed's pin
    30.97574,31.17032 -> x=192.8, z=-369.2), facing NORTH up the boulevard
    toward Moheb. The old spawn (0,0) sat on an unnamed residential lane
@@ -3405,6 +3406,7 @@ function releaseAll() {
   pointers.clear();
   for (const k in keys) keys[k] = false;
   steer = 0; wheelPointer = null;
+  setDrift(false);
   syncPadUI();
 }
 function syncPadUI() {
@@ -3484,10 +3486,54 @@ const KEYMAP = { ArrowUp: 'gas', w: 'gas', W: 'gas', ArrowDown: 'brake', s: 'bra
    break WASD for Egyptian users. e.code is layout-independent. */
 const KEYCODE = { KeyW: 'gas', KeyS: 'brake', KeyA: 'left', KeyD: 'right' };
 function keyAction(e) { return KEYMAP[e.key] || KEYCODE[e.code]; }
+/* Crazy Taxi stunts (2026-12-18) — jump + drift, TWO separate controls
+   (Ahmed's correction: not automatic drift, not both together).
+   Jump: J key / نط button (press — single jump, must land first).
+   Drift: Shift key / دريفت button (HOLD like a handbrake — the rear loses
+   grip and the tail slides; releasing ends it). Space stays the horn:
+   there is no handbrake in the game, so Space was never free to take.
+   Stunt bonus pays only while a passenger is aboard (state 'dropoff'):
+   +5 ج per jump, +5 ج per 0.5 s of sustained drift, capped at +30 ج per
+   trip (game.stunt). The bonus plugs into the drop-off payout, on top of
+   the existing mood/time tip — that logic is untouched. */
+const JUMP_V = 4.2, JUMP_G = 9.8; /* ~0.9 m high, ~0.86 s airtime */
+const STUNT_JUMP = 5, STUNT_DRIFT = 5, STUNT_DRIFT_TICK = 0.5, STUNT_CAP = 30;
+const DRIFT_MIN_SPEED = 4; /* m/s — drifting only counts while moving */
+let driftHeld = false, driftAcc = 0, landDip = 0;
+function setDrift(v) { driftHeld = v; const b = $('driftbtn'); if (b) b.classList.toggle('on', !!v); }
+function sfxJump() {
+  ensureAudio();
+  if (sfxTone({ type: 'sine', f0: 300, f1: 620, dur: 0.16, vol: SFX_VOL.board })) sfxLog.push('jump');
+}
+function awardStunt(amount, label) {
+  if (game.state !== 'dropoff') return;
+  const room = STUNT_CAP - (game.stunt || 0);
+  if (room <= 0) return;
+  const paid = Math.min(amount, room);
+  game.stunt = (game.stunt || 0) + paid;
+  toast('+' + paid + ' ج ' + label, 'good');
+  blip(990);
+}
+function doJump() {
+  if (!running || paused) return;
+  if (overlayOpen('settings') || overlayOpen('garage') || overlayOpen('auth') || overlayOpen('paused')) return;
+  const ae = document.activeElement;
+  if (ae && /^(INPUT|TEXTAREA)$/.test(ae.tagName)) return;
+  if (game.state !== 'pickup' && game.state !== 'dropoff' && game.state !== 'chase' && game.state !== 'free' && game.state !== 'tour') return;
+  if (player.jumpY > 0 || player.jumpV !== 0) return; /* single jump — land first */
+  player.jumpV = JUMP_V;
+  sfxJump();
+  awardStunt(STUNT_JUMP, 'نطة!');
+}
 window.addEventListener('keydown', (e) => {
   const ka = keyAction(e);
   if (ka) { setKey(ka, true); syncPadUI(); ensureAudio(); e.preventDefault(); }
   if (e.key === ' ') horn();
+  /* Stunts: J jumps; Shift held = drift (handbrake-style). e.code so the
+     Arabic keyboard layout works (KeyJ / ShiftLeft / ShiftRight are
+     layout-independent, like the WASD fallback above). */
+  if ((e.code === 'KeyJ' || e.key === 'j' || e.key === 'J') && !e.repeat) { doJump(); e.preventDefault(); }
+  if (e.key === 'Shift' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') setDrift(true);
   if ((e.key === 'p' || e.key === 'P' || e.code === 'KeyP') && !e.repeat && running) {
     if (paused) { $('paused').classList.add('hidden'); paused = false; }
     else pauseGame();
@@ -3497,7 +3543,7 @@ window.addEventListener('keydown', (e) => {
      close the topmost panel, resume from pause, or pause while driving. */
   if (e.key === 'Escape' && !e.repeat) { goBack(); e.preventDefault(); }
 });
-window.addEventListener('keyup', (e) => { const ka = keyAction(e); if (ka) { setKey(ka, false); syncPadUI(); } });
+window.addEventListener('keyup', (e) => { const ka = keyAction(e); if (ka) { setKey(ka, false); syncPadUI(); } if (e.key === 'Shift' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') setDrift(false); });
 
 /* ------------------------------------------------------------------ physics */
 function obbPush(o) {
@@ -3577,6 +3623,36 @@ function updatePlayer(dt) {
   player.x += fx * player.speed * dt;
   player.z += fz * player.speed * dt;
 
+  /* Jump: vertical velocity + gravity; landing dips the body a touch.
+     Single jump only (doJump gates on grounded). */
+  if (player.jumpV !== 0 || player.jumpY > 0) {
+    player.jumpY += player.jumpV * dt;
+    player.jumpV -= JUMP_G * dt;
+    if (player.jumpY <= 0) { player.jumpY = 0; player.jumpV = 0; landDip = 0.06; }
+  }
+  if (landDip > 0) landDip = Math.max(0, landDip - dt * 0.5);
+
+  /* Drift (hold Shift / دريفت button): while held and moving, the rear
+     loses grip — the tail swings out (extra yaw + lateral slide) and a
+     little speed scrubs off. Releasing restores grip. Stunt credit accrues
+     only while a passenger is aboard (awardStunt gates on 'dropoff'). */
+  const drifting = driftHeld && Math.abs(player.speed) > DRIFT_MIN_SPEED && running && !paused;
+  if (drifting) {
+    player.slide = clamp(player.slide - turn * 6 * dt, -3.5, 3.5);
+    player.ang -= turn * 0.9 * dt * clamp(Math.abs(player.speed) / 8, 0, 1);
+    player.speed -= Math.sign(player.speed) * 0.8 * dt;
+    if (game.state === 'dropoff') {
+      driftAcc += dt;
+      if (driftAcc >= STUNT_DRIFT_TICK) { driftAcc = 0; awardStunt(STUNT_DRIFT, 'دريفت!'); }
+    } else driftAcc = 0;
+  } else {
+    player.slide *= Math.max(0, 1 - 4 * dt);
+    driftAcc = 0;
+  }
+  /* Lateral slide, perpendicular to the heading (right = (-cos, sin)). */
+  player.x += -Math.cos(player.ang) * player.slide * dt;
+  player.z += Math.sin(player.ang) * player.slide * dt;
+
   const near = bNear(player.x, player.z, 8);
   for (const o of near) obbPush(o);
 
@@ -3624,12 +3700,17 @@ function updatePlayer(dt) {
     ? Math.sin(suspT) * bobAmp
     : (Math.sin(suspT) * 0.6 + Math.sin(suspT * 1.7 + 1.3) * 0.4) * bobAmp;
   player.bump = suspBob;
-  vehicle.position.set(player.x, suspBob, player.z);
+  vehicle.position.set(player.x, suspBob + (player.jumpY || 0) - landDip, player.z);
   vehicle.rotation.y = player.ang;
   vehicle.rotation.x = suspPitch;
-  vehicle.rotation.z = clamp(turn * 0.035 * grip, -0.05, 0.05);
+  /* Drift leans the body further into the turn, on top of the normal tilt. */
+  vehicle.rotation.z = clamp(turn * 0.035 * grip, -0.05, 0.05) + (driftHeld && Math.abs(player.speed) > DRIFT_MIN_SPEED ? turn * 0.05 : 0);
   vehBlob.rotation.z = 0;
-  vehBlob.position.y = 0.24 - suspBob; /* keep the fake shadow glued to the road */
+  /* The fake shadow stays glued to the road while the tuk-tuk is airborne,
+     shrinking a little with height. */
+  vehBlob.position.y = 0.24 - suspBob - (player.jumpY || 0) + landDip;
+  const _bs = 1 - Math.min(0.35, (player.jumpY || 0) * 0.25);
+  vehBlob.scale.set(_bs, _bs, 1);
 }
 
 /* ------------------------------------------------------------------ camera */
@@ -3982,7 +4063,7 @@ function updatePolice(dt) {
 }
 
 /* ------------------------------------------------------------------ fares */
-const game = { money: 0, fares: 0, best: 0, state: 'pickup', tx: 0, tz: 0, timeLeft: 0, limit: 0, dist: 0, tripDist: 0, chaseT: 0, caughtT: 0, destName: '', fareHits: 0, mood: null, runT0: 0, waiting: [], tourPinX: 0, tourPinZ: 0, tourPinTrig: 0, warnSec: 0 };
+const game = { money: 0, fares: 0, best: 0, state: 'pickup', tx: 0, tz: 0, timeLeft: 0, limit: 0, dist: 0, tripDist: 0, chaseT: 0, caughtT: 0, destName: '', fareHits: 0, stunt: 0, mood: null, runT0: 0, waiting: [], tourPinX: 0, tourPinZ: 0, tourPinTrig: 0, warnSec: 0 };
 
 /* N1 — landmark tour (Task 5a): the 20 modelled landmark sites, built from
    DESTINATIONS. نادي بلدية المحلة has no 3D model so it is not a tour stop,
@@ -4150,9 +4231,12 @@ function endRun(title, text, label, value, jingle) {
   updateTask();
 }
 
-/* A shift is 3 completed fares, then the #over overlay shows the totals.
-   Fare mode only — rush has its own 5-fare win, chase/free never end a shift. */
-const SHIFT_FARES = 3;
+/* A shift is 5 completed fares, then the #over overlay shows the totals.
+   Fare mode only — rush has its own 5-fare win, chase/free never end a shift.
+   The timer is per-fare (pickupFare sets game.limit from the trip length),
+   so a 5-fare shift needs no timer change — every fare still gets its own
+   full timer. */
+const SHIFT_FARES = 5;
 function endShift() {
   if (game.fares < SHIFT_FARES || game.state === 'over') return;
   endRun('خلص الشيفت!', 'خلصت الشيفت! عملت ' + game.money + ' ج في ' + game.fares + ' مشاوير.', 'مشاوير:', game.fares, true);
@@ -4167,7 +4251,7 @@ function roadPointNear(min, max) {
   }
   return lineAt(pick(drivable), rand(0, 60));
 }
-const WAITING_N = 3, WAITING_MIN_SEP = 150;
+const WAITING_N = 5, WAITING_MIN_SEP = 150;
 /* Nearest waiting passenger + distance, or null when the pool is empty. */
 function nearestWaiting() {
   let best = null, bestD = Infinity;
@@ -4209,7 +4293,7 @@ function syncWaitingMarkers() {
   }
 }
 /* Top the waiting pool back up to WAITING_N (called at run start and after
-   every dropoff/timeout, so ~3 are always waiting). */
+   every dropoff/timeout, so ~5 are always waiting). */
 function refillWaiting() {
   while (game.waiting.length < WAITING_N) game.waiting.push(pickWaitingSpot());
   syncWaitingMarkers();
@@ -4223,7 +4307,7 @@ function newFare() {
   }
   refillWaiting();
   game.state = 'pickup'; game.timeLeft = 0; game.limit = 0;
-  game.destName = ''; game.mood = null; game.fareHits = 0; game.warnSec = 0;
+  game.destName = ''; game.mood = null; game.fareHits = 0; game.warnSec = 0; game.stunt = 0;
   markDest.visible = false; hidePassenger();
   const n = nearestWaiting();
   toast(n ? game.waiting.length + ' ركاب مستنيين — أقرب واحد على بُعد ' + Math.round(n.d) + ' م' : 'راكب على بُعد …', '');
@@ -4245,7 +4329,7 @@ function pickupFare() {
   /* Phase 6 — passenger mood: hurried tightens the timer but pays +6 tip,
      relaxed loosens the timer. */
   game.mood = pickMood();
-  game.fareHits = 0;
+  game.fareHits = 0; game.stunt = 0; /* stunt bonus resets every trip */
   /* Rush hour: tighter timers on top of the difficulty params. */
   const baseLimit = SET.mode === 'rush' ? d / (D.timerDiv * 1.2) + D.timerBase * 0.7 : d / D.timerDiv + D.timerBase;
   game.limit = baseLimit * game.mood.timerMult;
@@ -4283,7 +4367,9 @@ function finishFare() {
   const tip = tipBase + (game.mood ? game.mood.tipBonus : 0);
   /* Phase 6 — clean driving: no car/ped hits during this fare pays +2. */
   const clean = (game.fareHits || 0) === 0 ? 2 : 0;
-  const total = base + tip + clean;
+  /* Stunt bonus (jump + drift, capped at STUNT_CAP per trip — see awardStunt). */
+  const stunt = game.stunt || 0;
+  const total = base + tip + clean + stunt;
   game.money += total; game.fares += 1;
   if (total > game.best) {
     game.best = total;
@@ -4293,7 +4379,7 @@ function finishFare() {
   /* Phase 6 — payout breakdown (base + tip + clean bonus) plus a varied
      thanks line, never the same as the previous fare's. */
   const th = pickLine(THANKS_LINES, lastThanks); lastThanks = th.idx;
-  toast(th.line + ' +' + total + ' ج (أجرة ' + base + ' + بقشيش ' + tip + (clean ? ' + قيادة نظيفة ' + clean : '') + ')', 'good');
+  toast(th.line + ' +' + total + ' ج (أجرة ' + base + ' + بقشيش ' + tip + (clean ? ' + قيادة نظيفة ' + clean : '') + (stunt ? ' + حركات ' + stunt : '') + ')', 'good');
   sfxDropoff(); /* Task 6 — dropoff chime (was blip 880) */
   sfxCash(); /* Task 6 — cha-ching, staggered just after the chime */
   markDest.visible = false;
@@ -4402,6 +4488,7 @@ function checkHits(dt) {
   /* Fares, chase, tour and free roam all collide (the player always slows
      down); only fare modes lose money/time. 'done'/'over' never collide. */
   if (game.state !== 'pickup' && game.state !== 'dropoff' && game.state !== 'chase' && game.state !== 'free' && game.state !== 'tour') return;
+  if ((player.jumpY || 0) > 0.3) return; /* airborne: a jump hops over traffic */
   const inFare = game.state === 'dropoff';
   const nCars = effTraffic();
   for (let i = 0; i < nCars; i++) {
@@ -4554,7 +4641,9 @@ function updateHUD(dt) {
   if (hudT < 0.1) return;
   hudT = 0;
   elMoney.textContent = game.money;
-  elFares.textContent = game.fares;
+  /* Fare/rush show shift progress (fares / shift length), other modes the plain count. */
+  elFares.textContent = SET.mode === 'fare' ? game.fares + '/' + SHIFT_FARES
+    : SET.mode === 'rush' ? game.fares + '/' + RUSH_FARES : game.fares;
   if (elWallet) elWallet.textContent = PLAYER.wallet; /* N6: wallet on the HUD */
   /* Chase countdown on the task line (refreshed with the HUD, 10x/sec). */
   if (game.state === 'chase') elTask.textContent = 'اهرب من المرور! صمدت ' + Math.ceil(game.chaseT || 0) + ' / ' + CHASE_SURVIVE + ' ث';
@@ -4894,6 +4983,28 @@ function horn() {
   if (ok) sfxLog.push('horn');
 }
 $('horn').addEventListener('pointerdown', (e) => { e.preventDefault(); horn(); });
+/* Stunt buttons (Crazy Taxi, 2026-12-18): نط = jump (press), دريفت = drift
+   (HOLD — pointer capture, like the gas/brake pads, so multi-touch works:
+   steer with one finger, hold drift with another). */
+const _jb = $('jumpbtn');
+if (_jb) {
+  _jb.addEventListener('pointerdown', (e) => { e.preventDefault(); _jb.classList.add('on'); doJump(); });
+  _jb.addEventListener('pointerup', () => _jb.classList.remove('on'));
+  _jb.addEventListener('pointercancel', () => _jb.classList.remove('on'));
+  _jb.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+const _db = $('driftbtn');
+if (_db) {
+  _db.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { _db.setPointerCapture && _db.setPointerCapture(e.pointerId); } catch (_) {}
+    setDrift(true); ensureAudio();
+  });
+  _db.addEventListener('pointerup', () => setDrift(false));
+  _db.addEventListener('pointercancel', () => setDrift(false));
+  _db.addEventListener('pointerleave', (e) => { if (e.buttons === 0) setDrift(false); });
+  _db.addEventListener('contextmenu', (e) => e.preventDefault());
+}
 
 /* Phase 6 — one cheap procedural street sound: a distant service/microbus
    horn, every ~18–40 s while driving. Same oscillator trick as the horn,

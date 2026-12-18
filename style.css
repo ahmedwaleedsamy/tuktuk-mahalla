@@ -73,6 +73,18 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
   width:40px;height:40px;right:14px;top:calc(70px + env(safe-area-inset-top));
   font-size:14px;opacity:.75;
 }
+/* Crazy Taxi stunts (2026-12-18): jump + drift, stacked on the right edge
+   above the gas/brake pads so the right thumb reaches them without
+   covering the wheel or the horn. */
+#jumpbtn{
+  width:58px;height:58px;right:16px;bottom:calc(150px + env(safe-area-inset-bottom));
+  color:#ffd479;
+}
+#driftbtn{
+  width:58px;height:58px;right:16px;bottom:calc(220px + env(safe-area-inset-bottom));
+  color:#7ee0a8;font-size:12px;
+}
+#driftbtn.on,#jumpbtn.on{background:rgba(255,212,121,.85);color:#241a12}
 .round-btn:active{transform:scale(.94);background:rgba(40,32,54,.9)}
 
 /* ---------- touch pads ---------- */
