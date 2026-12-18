@@ -440,7 +440,7 @@ function makeTex(w, h, draw, rep) {
 }
 
 const texAsphalt = makeTex(128, 128, (g, w, h) => {
-  g.fillStyle = '#3d3d45'; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#4a4a52'; g.fillRect(0, 0, w, h);
   for (let i = 0; i < 2600; i++) {
     const v = (Math.random() * 34) | 0;
     g.fillStyle = 'rgba(' + (60 + v) + ',' + (60 + v) + ',' + (66 + v) + ',.5)';
@@ -758,6 +758,43 @@ function segDist(px, pz, s) {
   return { d: Math.hypot(px - cx, pz - cz), t, cx, cz };
 }
 
+/* 2026-12-18 — is there a segment of a DIFFERENT street within rad? Used to
+   keep markings and medians out of junction boxes. */
+function otherRoadNear(px, pz, li, rad) {
+  const n = Math.max(1, Math.ceil(rad / SCELL));
+  const cx0 = Math.floor(px / SCELL), cz0 = Math.floor(pz / SCELL);
+  for (let cx = cx0 - n; cx <= cx0 + n; cx++) for (let cz = cz0 - n; cz <= cz0 + n; cz++) {
+    const a = segGrid.get(cx + ',' + cz);
+    if (!a) continue;
+    for (const id of a) {
+      const s = segs[id];
+      if (s.li === li) continue;
+      if (segDist(px, pz, s).d < rad) return true;
+    }
+  }
+  return false;
+}
+
+/* 2026-12-18 — nearest segment of a DIFFERENT street: {d, edge, w} or null.
+   Used for junction patches, zebra placement and marking exclusion. */
+function otherRoadInfo(px, pz, li, rad) {
+  const n = Math.max(1, Math.ceil(rad / SCELL));
+  const cx0 = Math.floor(px / SCELL), cz0 = Math.floor(pz / SCELL);
+  let best = null, bestE = Infinity;
+  for (let cx = cx0 - n; cx <= cx0 + n; cx++) for (let cz = cz0 - n; cz <= cz0 + n; cz++) {
+    const a = segGrid.get(cx + ',' + cz);
+    if (!a) continue;
+    for (const id of a) {
+      const sg = segs[id];
+      if (sg.li === li) continue;
+      const d = segDist(px, pz, sg).d;
+      const e = d - sg.w / 2;
+      if (e < bestE) { bestE = e; best = { d, edge: e, w: sg.w, seg: sg }; }
+    }
+  }
+  return best;
+}
+
 function nearestRoad(px, pz, radius) {
   const rad = radius || 120;
   const n = Math.max(1, Math.ceil(rad / SCELL));
@@ -914,7 +951,7 @@ scene.add(ground);
    real step up from the road — the old 0.17 sat below the asphalt and the
    sidewalk blended into the road. */
 const SIDEWALK_Y = 0.28;
-const B_asphalt = newBuf(false), B_walk = newBuf(false), B_kerb = newBuf(false), B_dash = newBuf(false), B_median = newBuf(false);
+const B_asphalt = newBuf(false), B_walk = newBuf(false), B_kerb = newBuf(false), B_dash = newBuf(false), B_median = newBuf(false), B_patch = newBuf(true), B_yellow = newBuf(false);
 for (let li = 0; li < LINES.length; li++) {
   const L = LINES[li];
   const hw = L.w / 2;
@@ -927,87 +964,126 @@ for (let li = 0; li < LINES.length; li++) {
     if (segLen < 0.4) continue;
     const u0 = run / 9, u1 = (run + segLen) / 9;
     run += segLen;
-    const y = 0.21;
+    const y = 0.21 + (li % 7) * 0.0012; /* per-line lift: no z-fight where strips cross */
     addQuad(B_asphalt,
       { x: iL[i].x, y, z: iL[i].z }, { x: iL[i + 1].x, y, z: iL[i + 1].z },
       { x: iR[i + 1].x, y, z: iR[i + 1].z }, { x: iR[i].x, y, z: iR[i].z },
       [[u0, 0], [u1, 0], [u1, 1], [u0, 1]], UP, null);
 
     const wy = SIDEWALK_Y;
-    const wmL = { x: (oL[i].x + iL[i].x + oL[i + 1].x + iL[i + 1].x) / 4, z: (oL[i].z + iL[i].z + oL[i + 1].z + iL[i + 1].z) / 4 };
-    const wmR = { x: (oR[i].x + iR[i].x + oR[i + 1].x + iR[i + 1].x) / 4, z: (oR[i].z + iR[i].z + oR[i + 1].z + iR[i + 1].z) / 4 };
-    const nrL = nearestRoad(wmL.x, wmL.z, 40), nrR = nearestRoad(wmR.x, wmR.z, 40);
-    const okL = !nrL || nrL.edge > -0.8, okR = !nrR || nrR.edge > -0.8;
-    if (okL) addQuad(B_walk,
-      { x: oL[i].x, y: wy, z: oL[i].z }, { x: oL[i + 1].x, y: wy, z: oL[i + 1].z },
-      { x: iL[i + 1].x, y: wy, z: iL[i + 1].z }, { x: iL[i].x, y: wy, z: iL[i].z },
-      [[u0, 0], [u1, 0], [u1, 1], [u0, 1]], UP, null);
-    if (okR) addQuad(B_walk,
-      { x: iR[i].x, y: wy, z: iR[i].z }, { x: iR[i + 1].x, y: wy, z: iR[i + 1].z },
-      { x: oR[i + 1].x, y: wy, z: oR[i + 1].z }, { x: oR[i].x, y: wy, z: oR[i].z },
-      [[u0, 0], [u1, 0], [u1, 1], [u0, 1]], UP, null);
-
-    const nl = { x: (iL[i].z - oL[i].z), y: 0, z: -(iL[i].x - oL[i].x) };
-    const nr = { x: (oR[i].z - iR[i].z), y: 0, z: -(oR[i].x - iR[i].x) };
-    if (okL) addQuad(B_kerb,
-      { x: iL[i].x, y: 0.21, z: iL[i].z }, { x: iL[i + 1].x, y: 0.21, z: iL[i + 1].z },
-      { x: iL[i + 1].x, y: wy, z: iL[i + 1].z }, { x: iL[i].x, y: wy, z: iL[i].z },
-      [[u0, 0], [u1, 0], [u1, 1], [u0, 1]], nl, null);
-    if (okR) addQuad(B_kerb,
-      { x: iR[i].x, y: 0.21, z: iR[i].z }, { x: iR[i + 1].x, y: 0.21, z: iR[i + 1].z },
-      { x: iR[i + 1].x, y: wy, z: iR[i + 1].z }, { x: iR[i].x, y: wy, z: iR[i].z },
-      [[u0, 0], [u1, 0], [u1, 1], [u0, 1]], nr, null);
-
-    /* Phase 3 — patterned median band down the centre of wide streets
-       (w >= 15): flat textured strip at y 0.24 (above the dashes, below
-       nothing else) — no collision, the road graph still routes down the
-       centreline. One quad per segment. */
-    if (L.w >= 15) {
-      const mx = -(b.z - a.z) / segLen * 0.8, mz = (b.x - a.x) / segLen * 0.8;
-      addQuad(B_median,
-        { x: a.x + mx, y: 0.24, z: a.z + mz }, { x: b.x + mx, y: 0.24, z: b.z + mz },
-        { x: b.x - mx, y: 0.24, z: b.z - mz }, { x: a.x - mx, y: 0.24, z: a.z - mz },
-        [[u0, 0], [u1, 0], [u1, 1], [u0, 1]], UP, null);
+    /* 2026-12-18 — the sidewalk and kerb strips used to run straight into
+       the crossing street, so every junction showed a red X of pavers over
+       the asphalt. Each strip is now trimmed back to where the other
+       street's asphalt starts (its own kerb corner), which is what makes
+       the corners read as corners. */
+    const cl = (px2, pz2, qx2, qz2) => {
+      const L2 = Math.hypot(qx2 - px2, qz2 - pz2) || 1;
+      const maxT = Math.min(0.45, 9 / L2);
+      for (let k = 0; k <= 6; k++) {
+        const t = (maxT * k) / 6;
+        const o = otherRoadInfo(px2 + (qx2 - px2) * t, pz2 + (qz2 - pz2) * t, li, 30);
+        if (!o || o.edge > 0.15) return t;
+      }
+      return maxT;
+    };
+    const t0 = cl(a.x, a.z, b.x, b.z), t1 = 1 - cl(b.x, b.z, a.x, a.z);
+    const mx2 = (p, q, t) => ({ x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t });
+    if (t1 - t0 > 0.06) {
+      const iL0 = mx2(iL[i], iL[i + 1], t0), iL1 = mx2(iL[i], iL[i + 1], t1);
+      const iR0 = mx2(iR[i], iR[i + 1], t0), iR1 = mx2(iR[i], iR[i + 1], t1);
+      const oL0 = mx2(oL[i], oL[i + 1], t0), oL1 = mx2(oL[i], oL[i + 1], t1);
+      const oR0 = mx2(oR[i], oR[i + 1], t0), oR1 = mx2(oR[i], oR[i + 1], t1);
+      const uu0 = u0 + (u1 - u0) * t0, uu1 = u0 + (u1 - u0) * t1;
+      addQuad(B_walk,
+        { x: oL0.x, y: wy, z: oL0.z }, { x: oL1.x, y: wy, z: oL1.z },
+        { x: iL1.x, y: wy, z: iL1.z }, { x: iL0.x, y: wy, z: iL0.z },
+        [[uu0, 0], [uu1, 0], [uu1, 1], [uu0, 1]], UP, null);
+      addQuad(B_walk,
+        { x: iR0.x, y: wy, z: iR0.z }, { x: iR1.x, y: wy, z: iR1.z },
+        { x: oR1.x, y: wy, z: oR1.z }, { x: oR0.x, y: wy, z: oR0.z },
+        [[uu0, 0], [uu1, 0], [uu1, 1], [uu0, 1]], UP, null);
+      const nl = { x: (iL0.z - oL0.z), y: 0, z: -(iL0.x - oL0.x) };
+      const nr = { x: (oR0.z - iR0.z), y: 0, z: -(oR0.x - iR0.x) };
+      addQuad(B_kerb,
+        { x: iL0.x, y: 0.21, z: iL0.z }, { x: iL1.x, y: 0.21, z: iL1.z },
+        { x: iL1.x, y: wy, z: iL1.z }, { x: iL0.x, y: wy, z: iL0.z },
+        [[uu0, 0], [uu1, 0], [uu1, 1], [uu0, 1]], nl, null);
+      addQuad(B_kerb,
+        { x: iR0.x, y: 0.21, z: iR0.z }, { x: iR1.x, y: 0.21, z: iR1.z },
+        { x: iR1.x, y: wy, z: iR1.z }, { x: iR0.x, y: wy, z: iR0.z },
+        [[uu0, 0], [uu1, 0], [uu1, 1], [uu0, 1]], nr, null);
     }
 
-    if (L.w >= 12 && segLen > 2) {
-      /* Phase 3 — the median band replaces the centre dashes on wide
-         streets (the dashes would z-fight under it anyway). */
-      if (L.w < 15) {
-      const steps = Math.max(1, Math.floor(segLen / 7));
-      for (let k = 0; k < steps; k++) {
-        const t0 = (k + 0.15) / steps, t1 = (k + 0.62) / steps;
-        const p0 = { x: lerp(a.x, b.x, t0), z: lerp(a.z, b.z, t0) };
-        const p1 = { x: lerp(a.x, b.x, t1), z: lerp(a.z, b.z, t1) };
-        const nx = -(b.z - a.z) / segLen * 0.16, nz = (b.x - a.x) / segLen * 0.16;
-        addQuad(B_dash,
-          { x: p0.x + nx, y: 0.235, z: p0.z + nz }, { x: p1.x + nx, y: 0.235, z: p1.z + nz },
-          { x: p1.x - nx, y: 0.235, z: p1.z - nz }, { x: p0.x - nx, y: 0.235, z: p0.z - nz },
-          [[0, 0], [1, 0], [1, 1], [0, 1]], UP, null);
+    /* 2026-12-18 — markings rebuilt. The old red diamond "median" band read
+       as a carpet down the middle of every wide street and ran straight
+       through junctions. Now: a painted double-yellow centre line on streets
+       12 m and wider, white edge lines along both kerbs, asphalt patches and
+       potholes for surface variation, and zebras at the junctions (where
+       people actually cross) instead of every 260 m. All of it skips the
+       junction box, and every line gets its own 1 mm lift so crossing
+       strips cannot z-fight. */
+    const dxs = (b.x - a.x) / segLen, dzs = (b.z - a.z) / segLen;
+    const nxs = -dzs, nzs = dxs;
+    const midJunc = otherRoadNear((a.x + b.x) / 2, (a.z + b.z) / 2, li, hw + 6.5);
+    const yy = 0.21 + (li % 7) * 0.0012;
+    /* a marking strip between two offsets from the centreline, t0..t1 along it */
+    function markQuad(B, t0, t1, off0, off1, y) {
+      const p0x = lerp(a.x, b.x, t0), p0z = lerp(a.z, b.z, t0);
+      const p1x = lerp(a.x, b.x, t1), p1z = lerp(a.z, b.z, t1);
+      addQuad(B,
+        { x: p0x + nxs * off0, y, z: p0z + nzs * off0 },
+        { x: p1x + nxs * off0, y, z: p1z + nzs * off0 },
+        { x: p1x + nxs * off1, y, z: p1z + nzs * off1 },
+        { x: p0x + nxs * off1, y, z: p0z + nzs * off1 },
+        [[0, 0], [1, 0], [1, 1], [0, 1]], UP, null);
+    }
+    if (segLen > 2.5) {
+      if (!midJunc) {
+        if (L.w >= 12) {
+          /* white edge lines 0.45 m inside each kerb */
+          for (const sd of [1, -1]) markQuad(B_dash, 0, 1, sd * (hw - 0.55) - 0.075, sd * (hw - 0.55) + 0.075, yy + 0.012);
+          /* painted double-yellow centre line */
+          markQuad(B_yellow, 0, 1, 0.14, 0.29, yy + 0.012);
+          markQuad(B_yellow, 0, 1, -0.29, -0.14, yy + 0.012);
+        }
       }
+      /* surface variation: patched asphalt + the odd pothole, on every
+         street, junction box included (a junction is patched too) */
+      const nPat = Math.max(1, Math.round(segLen / 34));
+      for (let k = 0; k < nPat; k++) {
+        const t0 = (k + 0.15 + hash01(a.x + k * 7.1, a.z - k * 3.3) * 0.5) / nPat;
+        const pw = 1.4 + hash01(a.x - k * 2.7, a.z + k * 5.1) * 2.6;
+        const t1 = Math.min(1, t0 + pw / segLen);
+        const o0 = (hash01(a.x + k * 1.9, a.z + k * 4.7) - 0.5) * (L.w - 1.6);
+        const wd = 0.9 + hash01(a.x + k * 6.3, a.z - k * 1.1) * 1.5;
+        const dark = hash01(a.x - k * 3.9, a.z - k * 2.3);
+        const pc = new THREE.Color(dark < 0.5 ? 0x2f2f36 : 0x4a4a52).multiplyScalar(0.92 + dark * 0.12);
+        const y2 = yy + 0.006;
+        const p0x = lerp(a.x, b.x, t0), p0z = lerp(a.z, b.z, t0);
+        const p1x = lerp(a.x, b.x, t1), p1z = lerp(a.z, b.z, t1);
+        addQuad(B_patch,
+          { x: p0x + nxs * o0, y: y2, z: p0z + nzs * o0 },
+          { x: p1x + nxs * o0, y: y2, z: p1z + nzs * o0 },
+          { x: p1x + nxs * (o0 + wd), y: y2, z: p1z + nzs * (o0 + wd) },
+          { x: p0x + nxs * (o0 + wd), y: y2, z: p0z + nzs * (o0 + wd) },
+          [[0, 0], [1, 0], [1, 1], [0, 1]], UP, pc);
       }
-      /* Phase 4 — zebra crossings on major streets (w >= 15), one every
-         ~260 m: 4 white bars across the road, same merged dash buffer. */
-      if (L.w >= 15) {
-        const run0 = run - segLen;
-        const dx = (b.x - a.x) / segLen, dz = (b.z - a.z) / segLen;
-        const nx2 = -dz, nz2 = dx;
-        for (let k = Math.max(1, Math.ceil(run0 / 260)); k * 260 <= run; k++) {
-          /* Phase 5 — record the zebra as a marked crossing point on this
-             line (distance along the line, for the peds). */
-          if (k * 260 > run0) crossD[li].push({ d: k * 260, kind: 'zebra' });
-          const tc = (k * 260 - run0) / segLen;
-          for (const dm of [-1.65, -0.55, 0.55, 1.65]) {
-            const t = tc + dm / segLen;
-            if (t < 0.02 || t > 0.98) continue;
-            const cxp = lerp(a.x, b.x, t), czp = lerp(a.z, b.z, t);
-            const hl = hw - 0.8, hw2 = 0.28;
-            addQuad(B_dash,
-              { x: cxp - nx2 * hl - dx * hw2, y: 0.235, z: czp - nz2 * hl - dz * hw2 },
-              { x: cxp + nx2 * hl - dx * hw2, y: 0.235, z: czp + nz2 * hl - dz * hw2 },
-              { x: cxp + nx2 * hl + dx * hw2, y: 0.235, z: czp + nz2 * hl + dz * hw2 },
-              { x: cxp - nx2 * hl + dx * hw2, y: 0.235, z: czp - nz2 * hl + dz * hw2 },
-              [[0, 0], [1, 0], [1, 1], [0, 1]], UP, null);
+      /* zebras on the approaches to junctions */
+      if (L.w >= 11 && segLen > 14) {
+        for (const end of [0, 1]) {
+          const ex = end ? b.x : a.x, ez = end ? b.z : a.z;
+          const oth = otherRoadInfo(ex, ez, li, hw + 14);
+          if (!oth || oth.edge > 0.6) continue;
+          const zd = oth.w / 2 + 4.2;             /* just outside the junction box */
+          const t = end ? 1 - zd / segLen : zd / segLen;
+          if (t < 0.05 || t > 0.95) continue;
+          if (end === 0) crossD[li].push({ d: run - segLen + zd, kind: 'zebra' });
+          else crossD[li].push({ d: run - zd, kind: 'zebra' });
+          const tc = t;
+          for (const dm of [-1.5, -0.5, 0.5, 1.5]) {
+            const tt = tc + dm * 1.05 / segLen;   /* 1.05 m pitch: bars stay separate */
+            const hl = hw - 1.3;
+            markQuad(B_dash, tt - 0.19 / segLen, tt + 0.19 / segLen, -hl, hl, yy + 0.013);
           }
         }
       }
@@ -1027,7 +1103,13 @@ scene.add(new THREE.Mesh(toGeom(B_asphalt), matAsphalt));
 scene.add(new THREE.Mesh(toGeom(B_walk), matWalk));
 scene.add(new THREE.Mesh(toGeom(B_kerb), matKerb));
 scene.add(new THREE.Mesh(toGeom(B_dash), matDash));
-scene.add(new THREE.Mesh(toGeom(B_median), matMedian));
+if (B_median.pos.length) scene.add(new THREE.Mesh(toGeom(B_median), matMedian));
+/* 2026-12-18 — painted centre lines (double yellow), separate buffer so the
+   colour does not fight the white edge lines and zebras. */
+scene.add(new THREE.Mesh(toGeom(B_yellow), new THREE.MeshStandardMaterial({ color: 0xd8b23a, roughness: 0.9, side: THREE.DoubleSide })));
+/* 2026-12-18 — patched asphalt: vertex-coloured, no texture, sits 6 mm above
+   the road so it reads as a repair without z-fighting. */
+scene.add(new THREE.Mesh(toGeom(B_patch), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.02, side: THREE.DoubleSide })));
 
 /* ------------------------------------------------------------------ buildings */
 /* Phase 8 — wider, less beige: faded terracotta / ochre / teal / dusty rose /
@@ -1098,6 +1180,8 @@ function addBox(B, cx, cz, w, h, d, ang, y0, col) {
 function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN, zone, o) {
   const B = B_bld[vi || 0];
   const y0 = (o && o.y0) || 0, top = !o || o.top !== false, street = !o || o.street !== false;
+  const props = !o || o.props !== false;   /* roof props + cornice + balconies */
+  const front = !o || o.front !== false;   /* awning + projecting shop sign */
   const c = Math.cos(ang), s = Math.sin(ang);
   const P = (lx, lz) => ({ x: cx + lx * c - lz * s, z: cz + lx * s + lz * c });
   const hw = w / 2, hd = d / 2;
@@ -1142,7 +1226,7 @@ function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN, zone, o) {
   /* roof: a cornice slab (slightly overhanging roof edge, very Egyptian)
      on a few buildings, then roof props on top of it when present. */
   let roofY = y1;
-  if (top && hash01(cx + 5.9, cz - 3.3) < 0.15) {
+  if (props && top && hash01(cx + 5.9, cz - 3.3) < 0.15) {
     addBox(B, cx, cz, w + 0.4, 0.35, d + 0.4, ang, y1, col.clone().multiplyScalar(0.92));
     roofY = y1 + 0.35;
   }
@@ -1150,7 +1234,7 @@ function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN, zone, o) {
      Phase 3 — tanks are more common and bigger (Alex: tanks silhouetted
      against the sky are part of the skyline), AC second. */
   const r1 = hash01(cx + 3.1, cz - 7.7);
-  if (top && r1 < 0.72) {
+  if (props && top && r1 < 0.72) {
     const tx = cx + (hash01(cx, cz + 1.3) - 0.5) * w * 0.4, tz = cz + (hash01(cx + 9.2, cz) - 0.5) * d * 0.4;
     if (r1 < 0.4) addBox(B, tx, tz, 1.7, 1.7, 1.7, ang, roofY, new THREE.Color(0x2e3338));
     else if (r1 < 0.52) addBox(B, tx, tz, 1.0, 0.6, 0.8, ang, roofY, new THREE.Color(0xb9bcbe));
@@ -1172,7 +1256,7 @@ function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN, zone, o) {
   const r2 = hash01(cx - 5.5, cz + 2.2);
   const zn = { x: -s, z: c };
   const fz = faceN ? ((zn.x * faceN.x + zn.z * faceN.z) >= 0 ? 1 : -1) : (r2 < 0.2 ? -1 : 1);
-  if (street && h > 8) {
+  if (props && street && h > 8) {
     const floors = Math.floor(h / 3.1);
     for (let k = 1; k < floors; k++) {
       if (hash01(cx + k * 3.7, cz - k * 1.9) > 0.45) continue;
@@ -1184,7 +1268,7 @@ function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN, zone, o) {
   /* shop awning over the ground-floor shops, on the street face.
      Phase 3 — awnings are more common on the commercial spine (55% there)
      and come in varied colours instead of one red. */
-  if (street && y0 === 0 && r2 > (zone === 'comm' ? 0.45 : 0.7)) {
+  if (front && street && y0 === 0 && r2 > (zone === 'comm' ? 0.35 : 0.62)) {
     const ac = P(0, fz * (hd + 0.5));
     addBox(B, ac.x, ac.z, w * 0.8, 0.16, 1.0, ang, 3.05, new THREE.Color(pick([0x7a3f3a, 0x2f5f4a, 0x3c4f7a, 0xd8a020, 0xc85a7a])));
   }
@@ -1192,7 +1276,7 @@ function addBuilding(cx, cz, w, d, h, ang, hex, collide, vi, faceN, zone, o) {
      street face above the shops (Alex's hanging shop banners — the device
      that breaks one long box into individual premises). Commercial
      buildings only, one per building at most. */
-  if (street && y0 === 0 && zone === 'comm' && hash01(cx + 17.3, cz - 11.9) < 0.5) {
+  if (front && street && y0 === 0 && zone === 'comm' && hash01(cx + 17.3, cz - 11.9) < 0.5) {
     const sc = P(0, fz * (hd + 0.55));
     addBox(B, sc.x, sc.z, 0.14, 0.85, 1.15, ang, 3.5, new THREE.Color(pick([0xb03a2e, 0x1e7a4c, 0xc85a7a, 0xd8a020, 0x2f5f4a])));
   }
@@ -1220,9 +1304,11 @@ let wingN = 0, setbackN = 0; /* Phase 8 counters (dev hook only) */
 /* Phase 8 — discrete floor counts per district (3.1 m/floor), so neighbours
    read as 2 floors vs 3 vs 5 vs 8 instead of a smooth 6.5–26 m wash. */
 function floorsFor(zone, hr, hr2) {
-  if (zone === 'comm') return hr < 0.2 ? 3 + (hr2 < 0.5 ? 0 : 1) : hr < 0.6 ? 4 + Math.floor(hr2 * 3) : 6 + Math.floor(hr2 * 4);
+  /* 2026-12-18 — pulled down a storey or two: Mahalla's spine is 3-6 floors
+     with the odd 7-storey block, not a wall of towers. */
+  if (zone === 'comm') return hr < 0.25 ? 3 : hr < 0.65 ? 4 + (hr2 < 0.5 ? 0 : 1) : 5 + Math.floor(hr2 * 2);
   if (zone === 'res') return hr < 0.6 ? 2 : 3;
-  return hr < 0.30 ? 2 : hr < 0.55 ? 3 : hr < 0.75 ? 4 + Math.floor(hr2 * 2) : 7 + Math.floor(hr2 * 2);
+  return hr < 0.30 ? 2 : hr < 0.55 ? 3 : hr < 0.8 ? 4 : 5 + Math.floor(hr2 * 2);
 }
 /* Phase 8 — height contrast: if the nearest already-placed neighbour is
    within one floor of this height, shift by a floor (either way, staying
@@ -1257,7 +1343,7 @@ function spotFree(cx, cz, w, d) {
    The wing is decided BEFORE the main box goes into the grid (it overlaps
    the main box by design, so it must not be rejected by its own building).
    Real OSM footprints (noWing) keep their true shape, no wing added. */
-function buildHouse(cx, cz, w, d, h, ang, faceN, zone, vi, hex, noWing) {
+function buildHouse(cx, cz, w, d, h, ang, faceN, zone, vi, hex, noWing, extra) {
   let wing = null;
   const rW = hash01(cx - 13.7, cz + 6.1);
   if (!noWing && rW < 0.25 && w >= 9 && d >= 9) {
@@ -1282,14 +1368,14 @@ function buildHouse(cx, cz, w, d, h, ang, faceN, zone, vi, hex, noWing) {
     setbackN++;
     const h1 = Math.max(6.2, Math.floor(h * 0.55 / 3.1) * 3.1);
     const h2 = Math.max(3.1, h - h1);
-    addBuilding(cx, cz, w, d, h1, ang, hex, true, vi, faceN, zone, { top: false, totalH: h });
+    addBuilding(cx, cz, w, d, h1, ang, hex, true, vi, faceN, zone, Object.assign({ top: false, totalH: h }, extra || {}));
     const ox = (hash01(cx + 4.7, cz - 2.2) - 0.5) * 2.4;
     const _c = Math.cos(ang), _s = Math.sin(ang);
-    addBuilding(cx + ox * _c, cz + ox * _s, w * 0.78, d * 0.78, h2, ang, hex, false, vi, faceN, zone, { y0: h1 });
+    addBuilding(cx + ox * _c, cz + ox * _s, w * 0.78, d * 0.78, h2, ang, hex, false, vi, faceN, zone, Object.assign({ y0: h1 }, extra || {}));
   } else {
-    addBuilding(cx, cz, w, d, h, ang, hex, true, vi, faceN, zone, {});
+    addBuilding(cx, cz, w, d, h, ang, hex, true, vi, faceN, zone, extra || {});
   }
-  if (wing) { wingN++; addBuilding(wing.x, wing.z, wing.w, wing.d, wing.h, ang, hex, true, vi, faceN, zone, { street: false }); }
+  if (wing) { wingN++; addBuilding(wing.x, wing.z, wing.w, wing.d, wing.h, ang, hex, true, vi, faceN, zone, Object.assign({ street: false }, extra || {})); }
 }
 /* POI merge — commercial-spine facade pick: about half the shops keep the
    old awning/shutter variants, the rest get a category shopfront
@@ -1428,6 +1514,116 @@ if (typeof FOOTPRINTS !== 'undefined') {
   }
 }
 
+/* ------------------------------------------------------------------ city blocks (2026-12-18 rebuild)
+   The old pass dropped detached boxes along every street (80% chance per
+   20 m, random 9-17 m widths, spotFree gaps of 2-5 m), so from the air the
+   city read as villas floating in dirt lots and from the road you drove
+   past holes. Now every street inside the core gets a CONTINUOUS street
+   wall: the segment is divided into whole buildings that abut each other at
+   a fixed setback from the kerb, the wall stops at junctions (the crossing
+   road's asphalt is there) and resumes after it, and heights still follow
+   the district. Outside the core the old sparse placement stays, so the
+   far villages and fields do not cost anything. */
+const CORE = { x0: -700, x1: 900, z0: -1100, z1: 800 };
+function inCore(x, z) { return x > CORE.x0 && x < CORE.x1 && z > CORE.z0 && z < CORE.z1; }
+/* Precise footprint test against the placed OBBs (separating axis, both
+   boxes' axes) — spotFree's circle test rejected whole rows it did not need
+   to, which is what left the gaps. */
+function obbHit(cx, cz, w, d, ang, pad) {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const hw = w / 2 + pad, hd = d / 2 + pad;
+  for (const o of bNear(cx, cz, Math.max(w, d) + 10)) {
+    const dx = o.x - cx, dz = o.z - cz;
+    const reach = Math.hypot(o.hw, o.hd) + Math.hypot(hw, hd);
+    if (dx * dx + dz * dz > reach * reach) continue;
+    let sep = false;
+    for (const ax of [[c, s], [-s, c], [o.cos, o.sin], [-o.sin, o.cos]]) {
+      const pA = Math.abs(ax[0] * c + ax[1] * s) * hw + Math.abs(ax[0] * -s + ax[1] * c) * hd;
+      const pB = Math.abs(ax[0] * o.cos + ax[1] * o.sin) * o.hw + Math.abs(ax[0] * -o.sin + ax[1] * o.cos) * o.hd;
+      if (Math.abs(dx * ax[0] + dz * ax[1]) > pA + pB) { sep = true; break; }
+    }
+    if (!sep) return true;
+  }
+  return false;
+}
+function roadFreeAt(x, z, margin) {
+  const nr = nearestRoad(x, z, 60);
+  return !nr || nr.edge > margin;
+}
+let wallN = 0, wallSkip = 0, backN = 0; const wRej = { road: 0, clear: 0, obb: 0, core: 0, wide: 0, slots: 0 };
+for (const L of LINES) {
+  if (L.cls === 'footway') continue;
+  const half = L.w / 2;
+  const setBack = half + 3.2 + 0.45; /* kerb outer edge + a step, then the facade */
+  for (let i = 0; i < L.pts.length - 1; i++) {
+    const a = L.pts[i], b = L.pts[i + 1];
+    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+    if (segLen < 5) continue;
+    const ang = Math.atan2(b.z - a.z, b.x - a.x);
+    const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
+    for (const side of [1, -1]) {
+      /* Building width follows the district: shopfronts on the spine are
+         narrow (5-9 m), houses in the residential south wider (7-12 m). */
+      const tgt = L.w >= 15 ? rand(6, 10) : rand(7, 12);
+      const n = Math.max(1, Math.round(segLen / tgt));
+      const bw = segLen / n - 0.18; /* 18 cm party-wall joint: neighbours touch, never overlap */
+      if (bw > 26) { wRej.wide++; continue; } /* a stray 200 m segment would make a shed */
+      for (let k = 0; k < n; k++) {
+        const t = (k + 0.5) / n;
+        const px = lerp(a.x, b.x, t), pz = lerp(a.z, b.z, t);
+        wRej.slots++;
+        if (!inCore(px, pz)) { wRej.core++; continue; }
+        const zone = zoneAt(px, pz);
+        const depth = zone === 'fact' ? rand(14, 22) : L.w >= 15 ? rand(11, 16) : rand(9, 14);
+        const cx = px + nx * side * (setBack + depth / 2);
+        const cz = pz + nz * side * (setBack + depth / 2);
+        /* front face clear of any other road's asphalt (junctions land here) */
+        const fx = px + nx * side * setBack, fz = pz + nz * side * setBack;
+        /* front face AND back face must be clear of any other road's asphalt:
+           the back face is what used to poke into the alley behind the row */
+        const bkx = px + nx * side * (setBack + depth), bkz = pz + nz * side * (setBack + depth);
+        if (!roadFreeAt(fx, fz, 0.3) || !roadFreeAt(bkx, bkz, 0.3)) { wallSkip++; wRej.road++; continue; }
+        if (inClearRect(cx, cz)) { wallSkip++; wRej.clear++; continue; }
+        if (obbHit(cx, cz, bw, depth, ang, 0.02)) { wallSkip++; wRej.obb++; continue; }
+        const hr = hash01(cx + 11.7, cz - 4.4);
+        let h = zone === 'fact' ? rand(5, 8.5) : 3.1 * floorsFor(zone, hr, hash01(cx - 6.6, cz + 9.9));
+        h = contrastHeight(cx, cz, h, zone);
+        const zr = hash01(cx + 1.1, cz + 2.2);
+        let vi;
+        if (zone === 'comm') vi = commVariant(cx, cz, zr);
+        else if (zone === 'fact') vi = zr < 0.5 ? 0 : 2;
+        else if (zone === 'res') vi = zr < 0.5 ? 0 : 4;
+        else vi = Math.floor(hash01(cx, cz) * FACADE_VARIANTS.length) % FACADE_VARIANTS.length;
+        /* Every wall building keeps its shopfront (awning + projecting sign):
+           that is the device that reads as a Mahalla street. Roof props and
+           balconies stay on ~45% so the triangle budget holds on a phone. */
+        const props = hash01(cx + 5.2, cz - 8.4) < 0.45;
+        buildHouse(cx, cz, bw, depth, h, ang, { x: -nx * side, z: -nz * side }, zone, vi,
+          pick(ZONE_COLS[zone] || WALLS_OK), false, { props, front: true });
+        placed.push(1);
+        wallN++;
+        /* 2026-12-18 — block interior: one plain back building behind the
+           street wall, so a block reads as built-up from above instead of a
+           dirt lot behind a row of facades. Cheap box (no props, no
+           shopfront, 2-4 floors), skipped wherever it would touch another
+           road, a landmark or an existing building. */
+        const bd = rand(8, 13);
+        const bx = px + nx * side * (setBack + depth + 1.6 + bd / 2);
+        const bz = pz + nz * side * (setBack + depth + 1.6 + bd / 2);
+        const bfx = px + nx * side * (setBack + depth + 1.6), bfz = pz + nz * side * (setBack + depth + 1.6);
+        const bkx2 = px + nx * side * (setBack + depth + 1.6 + bd), bkz2 = pz + nz * side * (setBack + depth + 1.6 + bd);
+        if (!inClearRect(bx, bz) && roadFreeAt(bfx, bfz, 0.3) && roadFreeAt(bkx2, bkz2, 0.3) && !obbHit(bx, bz, bw * 0.94, bd, ang, 0.05)) {
+          const bh = 3.1 * (2 + Math.floor(hash01(bx + 3.3, bz - 6.7) * 3));
+          addBuilding(bx, bz, bw * 0.94, bd, bh, ang, pick(ZONE_COLS[zone] || WALLS_OK), true, vi,
+            { x: -nx * side, z: -nz * side }, zone, { props: false, front: false });
+          backN++;
+        }
+      }
+    }
+  }
+}
+/* Outskirts: the old sparse pass, unchanged, only where the core wall does
+   not run — cheap plain boxes, no street detail, 55% of the old density. */
 for (const L of LINES) {
   if (L.cls === 'footway') continue;
   const half = L.w / 2;
@@ -1435,36 +1631,23 @@ for (const L of LINES) {
     const a = L.pts[i], b = L.pts[i + 1];
     const segLen = Math.hypot(b.x - a.x, b.z - a.z);
     if (segLen < 6) continue;
-    /* Phase 8 — rotation fix: ang must be atan2(dz, dx), NOT atan2(dx, dz).
-       The old order is the transpose: it only lines the box up with the
-       road when the street is axis-aligned, and skews it by up to 90° on
-       diagonal streets (only 12.5% of street length was within 15° of
-       square). With atan2(dz, dx), local x runs along the road and local z
-       (the depth axis, d) points at the road normal, at every angle — so
-       buildings sit square to their street, balconies/awnings land on the
-       real street face, and the d/2 road offset is exact. */
     const ang = Math.atan2(b.z - a.z, b.x - a.x);
     const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
-    const step = 20;   // was 13: 458 km of streets → ~34k attempts instead of ~66k
+    const step = 22;
     const n = Math.max(1, Math.floor(segLen / step));
     for (let k = 0; k < n; k++) {
       const t = (k + 0.5) / n;
       const px = lerp(a.x, b.x, t), pz = lerp(a.z, b.z, t);
+      if (inCore(px, pz)) continue;
       for (const side of [1, -1]) {
-        if (Math.random() < 0.2) continue;
+        if (Math.random() < 0.35) continue;
         const d = rand(9, 15), w = rand(9, 17);
         const off = half + 3.2 + d / 2 + 0.4;
         const cx = px + nx * side * off, cz = pz + nz * side * off;
         if (inClearRect(cx, cz)) continue;
-        /* Phase 4 — height classes by district: commercial towers, low
-           factory sheds, low 2-storey houses in the residential south.
-           Phase 8 — heights are whole floors (3.1 m); the neighbour
-           contrast shift runs inside placeBuilding (only for placements). */
         const zone = zoneAt(cx, cz);
         const hr = hash01(cx + 11.7, cz - 4.4);
-        let h;
-        if (zone === 'fact') h = rand(5, 8.5);
-        else h = 3.1 * floorsFor(zone, hr, hash01(cx - 6.6, cz + 9.9));
+        let h = zone === 'fact' ? rand(5, 8.5) : 3.1 * floorsFor(zone, hr, hash01(cx - 6.6, cz + 9.9));
         placeBuilding(cx, cz, w, d, h, ang, { x: -nx * side, z: -nz * side }, zone);
       }
     }
@@ -2239,6 +2422,27 @@ const realTuk = buildRealTuktuk();  realTuk.visible = false;  scene.add(realTuk)
 const realTaxi = buildRealTaxi();   realTaxi.visible = false; scene.add(realTaxi);
 tuktuk.visible = false;
 const VEHICLE_GROUPS = { tuk1: realTuk, tuk2, taxi: realTaxi };
+/* ---------------------------------------------------------------- body lean (cosmetic only)
+   2026-12-18 — the body rolls into a turn while the wheels stay planted and
+   the physics does not change at all: every part of a vehicle except its
+   wheels and its ground blob is re-parented under one pivot group, and only
+   that group's rotation.z moves. Wheels, blob and collision are untouched,
+   and updatePlayer still positions the whole vehicle exactly as before. */
+function makeLeanRig(g) {
+  if (!g || g.userData.leanPivot) return g && g.userData.leanPivot;
+  const piv = new THREE.Group();
+  piv.name = 'leanPivot';
+  const move = [];
+  for (const ch of g.children) {
+    if (ch.userData.vehWheel || ch.userData.vehBlob || ch.name === 'ground_shadow') continue;
+    move.push(ch);
+  }
+  for (const ch of move) piv.add(ch); /* reparent: local transforms are preserved */
+  g.add(piv);
+  g.userData.leanPivot = piv;
+  return piv;
+}
+for (const k in VEHICLE_GROUPS) makeLeanRig(VEHICLE_GROUPS[k]);
 /* Repaint the default tuk-tuk's body (matYellow is its body material — the
    canopy stays black, the taxi and the green tuk-tuk keep their own colours). */
 function applyPaint() {
@@ -3619,7 +3823,10 @@ function updateLights(dt, braking, turn) {
 /* Phase 2 — suspension state: smoothed pitch + bob phase. player.bump carries
    the current bob offset so the dev hooks can read it. */
 let suspPitch = 0, suspT = 0;
+/* Body-lean spring state (visual only — see makeLeanRig). */
+let leanRoll = 0, leanV = 0;
 function updatePlayer(dt) {
+  const spdBefore = player.speed;
   const maxSp = effTopSpeed() / 3.6; /* N6: difficulty base × active vehicle */
   const accel = 4.6, brakePow = 9.5;
   if (keys.gas) player.speed += accel * dt;
@@ -3737,14 +3944,47 @@ function updatePlayer(dt) {
   vehicle.position.set(player.x, suspBob + (player.jumpY || 0) - landDip, player.z);
   vehicle.rotation.y = player.ang;
   vehicle.rotation.x = suspPitch;
-  /* Drift leans the body further into the turn, on top of the normal tilt. */
-  vehicle.rotation.z = clamp(turn * 0.035 * grip, -0.05, 0.05) + (driftHeld && Math.abs(player.speed) > DRIFT_MIN_SPEED ? turn * 0.05 : 0);
+  vehicle.rotation.z = 0; /* the roll lives on the body pivot, not the wheels */
+  /* 2026-12-18 — body lean, cosmetic: the shell rolls into the turn (and a
+     little further on a drift) while the wheels and the ground blob stay
+     flat. A spring, so it leans in and settles back instead of snapping.
+     Nothing here feeds back into speed, heading, jump or slide. */
+  const leanPiv = vehicle.userData.leanPivot;
+  if (leanPiv) {
+    const spd01 = clamp(Math.abs(player.speed) / Math.max(1, maxSp), 0, 1);
+    const dir = player.speed < 0 ? -1 : 1;
+    const leanTarget = turn * dir * (0.055 + 0.105 * spd01) * grip
+      + (driftHeld && Math.abs(player.speed) > DRIFT_MIN_SPEED ? turn * 0.06 : 0)
+      + clamp(player.slide * 0.018, -0.05, 0.05);
+    leanV += ((leanTarget - leanRoll) * 62 - leanV * 11.5) * dt;
+    leanRoll = clamp(leanRoll + leanV * dt, -0.2, 0.2);
+    leanPiv.rotation.z = leanRoll;
+  }
   vehBlob.rotation.z = 0;
   /* The fake shadow stays glued to the road while the tuk-tuk is airborne,
      shrinking a little with height. */
   vehBlob.position.y = 0.24 - suspBob - (player.jumpY || 0) + landDip;
   const _bs = 1 - Math.min(0.35, (player.jumpY || 0) * 0.25);
   vehBlob.scale.set(_bs, _bs, 1);
+  comfortTick(dt, spdBefore, player.speed, onRoad);
+}
+
+/* ---------------------------------------------------------------- smooth-driving tip
+   2026-12-18 — the passenger tips for a smooth ride. game.comfort is 0..1:
+   it drains on hard braking, flooring it, running flat out and leaving the
+   asphalt, and it recovers while you drive normally; a hit costs a big
+   chunk. finishFare turns it into the tip. Cosmetic scoring only — nothing
+   in the driving model reads it. */
+function comfortTick(dt, sp0, sp1, onRoad) {
+  if (game.state !== 'dropoff') return;
+  if (game.comfort === undefined) game.comfort = 0.7;
+  const acc = (sp1 - sp0) / Math.max(1e-3, dt);
+  let d = 0;
+  if (acc < -8) d -= Math.min(0.07, 0.02 + (-8 - acc) * 0.006);      /* slammed the brake */
+  else if (acc > 7) d -= Math.min(0.04, (acc - 7) * 0.005);          /* floored it */
+  if (Math.abs(sp1) > (effTopSpeed() / 3.6) * 0.92) d -= 0.09 * dt; /* flat out */
+  if (!onRoad) d -= 0.07 * dt;
+  game.comfort = clamp(game.comfort + d + (d === 0 ? 0.20 * dt : 0), 0, 1);
 }
 
 /* ------------------------------------------------------------------ camera */
@@ -4089,7 +4329,7 @@ function updatePolice(dt) {
 }
 
 /* ------------------------------------------------------------------ fares */
-const game = { money: 0, fares: 0, best: 0, state: 'pickup', tx: 0, tz: 0, timeLeft: 0, limit: 0, dist: 0, tripDist: 0, chaseT: 0, caughtT: 0, destName: '', fareHits: 0, stunt: 0, mood: null, runT0: 0, waiting: [], tourPinX: 0, tourPinZ: 0, tourPinTrig: 0, warnSec: 0 };
+const game = { money: 0, fares: 0, best: 0, state: 'pickup', tx: 0, tz: 0, timeLeft: 0, limit: 0, dist: 0, tripDist: 0, chaseT: 0, caughtT: 0, destName: '', fareHits: 0, stunt: 0, comfort: 0.7, mood: null, runT0: 0, waiting: [], tourPinX: 0, tourPinZ: 0, tourPinTrig: 0, warnSec: 0 };
 
 /* N1 — landmark tour (Task 5a): the 20 modelled landmark sites, built from
    DESTINATIONS. نادي بلدية المحلة has no 3D model so it is not a tour stop,
@@ -4356,6 +4596,7 @@ function pickupFare() {
      relaxed loosens the timer. */
   game.mood = pickMood();
   game.fareHits = 0; game.stunt = 0; /* stunt bonus resets every trip */
+  game.comfort = 0.7; /* smooth-driving tip meter (see comfortTick) */
   /* Rush hour: tighter timers on top of the difficulty params. */
   const baseLimit = SET.mode === 'rush' ? d / (D.timerDiv * 1.2) + D.timerBase * 0.7 : d / D.timerDiv + D.timerBase;
   game.limit = baseLimit * game.mood.timerMult;
@@ -4391,11 +4632,13 @@ function finishFare() {
     ? (left > game.limit * 0.4 ? 12 : left > 0 ? 6 : 0)
     : (left > game.limit * 0.4 ? 6 : left > 0 ? 3 : 0);
   const tip = tipBase + (game.mood ? game.mood.tipBonus : 0);
-  /* Phase 6 — clean driving: no car/ped hits during this fare pays +2. */
-  const clean = (game.fareHits || 0) === 0 ? 2 : 0;
+  /* 2026-12-18 — smooth-driving tip: the passenger pays up to 8 ج for a
+     ride he did not have to brace for (see comfortTick). Replaces the old
+     flat +2 clean-driving bonus. */
+  const smooth = Math.round((game.comfort === undefined ? 0.7 : game.comfort) * 8);
   /* Stunt bonus (jump + drift, capped at STUNT_CAP per trip — see awardStunt). */
   const stunt = game.stunt || 0;
-  const total = base + tip + clean + stunt;
+  const total = base + tip + smooth + stunt;
   game.money += total; game.fares += 1;
   if (total > game.best) {
     game.best = total;
@@ -4405,7 +4648,7 @@ function finishFare() {
   /* Phase 6 — payout breakdown (base + tip + clean bonus) plus a varied
      thanks line, never the same as the previous fare's. */
   const th = pickLine(THANKS_LINES, lastThanks); lastThanks = th.idx;
-  toast(th.line + ' +' + total + ' ج (أجرة ' + base + ' + بقشيش ' + tip + (clean ? ' + قيادة نظيفة ' + clean : '') + (stunt ? ' + حركات ' + stunt : '') + ')', 'good');
+  toast(th.line + ' +' + total + ' ج (أجرة ' + base + ' + بقشيش ' + tip + (smooth ? ' + سواقة ناعمة ' + smooth : '') + (stunt ? ' + حركات ' + stunt : '') + ')', 'good');
   sfxDropoff(); /* Task 6 — dropoff chime (was blip 880) */
   sfxCash(); /* Task 6 — cha-ching, staggered just after the chime */
   markDest.visible = false;
@@ -4524,7 +4767,8 @@ function checkHits(dt) {
       hitCooldown = 1.5;
       player.speed *= 0.4;
       if (inFare) { game.timeLeft = Math.max(0, game.timeLeft - 5); game.fareHits = (game.fareHits || 0) + 1; toast('خبطت عربية! −5 ث', 'bad'); }
-      else if (game.state === 'pickup') { game.money = Math.max(0, game.money - 5); toast('خبطت عربية! −5 ج', 'bad'); }
+      else if (game.state === 'pickup') { game.money = Math.max(0, game.money - 1); toast('خبطت عربية! −1 ج', 'bad'); }
+      if (inFare) game.comfort = clamp((game.comfort === undefined ? 0.7 : game.comfort) - 0.3, 0, 1);
       else toast('خبطت عربية!', 'bad');
       sfxThudCar(); /* Task 6 — car thud (was blip 180) */
       return;
@@ -4541,7 +4785,8 @@ function checkHits(dt) {
       p.flee = Math.min((p.flee || 0) + 3.5, 6);
       p.fleeT = 1.4;
       if (inFare) { game.timeLeft = Math.max(0, game.timeLeft - 3); game.fareHits = (game.fareHits || 0) + 1; toast('خبطت حد! −3 ث', 'bad'); }
-      else if (game.state === 'pickup') { game.money = Math.max(0, game.money - 3); toast('خبطت حد! −3 ج', 'bad'); }
+      else if (game.state === 'pickup') { game.money = Math.max(0, game.money - 1); toast('خبطت حد! −1 ج', 'bad'); }
+      if (inFare) game.comfort = clamp((game.comfort === undefined ? 0.7 : game.comfort) - 0.45, 0, 1);
       else toast('خبطت حد!', 'bad');
       sfxThudPed(); /* Task 6 — ped bump, softer + higher than the car thud (was blip 180) */
       return;
@@ -4553,6 +4798,7 @@ function checkHits(dt) {
 let hudT = 0;
 const elMoney = $('money'), elFares = $('fares'), elTask = $('taskline'),
   elStreet = $('street'), elTimerWrap = $('timerwrap'), elTimer = $('timerfill'),
+  elSmoothWrap = $('smoothwrap'), elSmooth = $('smoothfill'),
   elWallet = $('wallet'), /* N6: wallet balance on the HUD */
   elArrow = $('arrow'), elArrowT = $('arrowt');
 function updateTask() {
@@ -4701,7 +4947,14 @@ function updateHUD(dt) {
     const f = clamp(game.timeLeft / game.limit, 0, 1);
     elTimer.style.width = (f * 100) + '%';
     elTimer.className = f < 0.25 ? 'bad' : f < 0.5 ? 'warn' : '';
-  } else elTimerWrap.classList.remove('on');
+    /* smooth-driving meter (the tip you are earning) */
+    if (elSmoothWrap) {
+      elSmoothWrap.classList.add('on');
+      const cf = clamp(game.comfort === undefined ? 0.7 : game.comfort, 0, 1);
+      elSmooth.style.width = (cf * 100) + '%';
+      elSmooth.style.background = cf > 0.7 ? '#7ee0a8' : cf > 0.4 ? '#7ec8e0' : '#ff9d5c';
+    }
+  } else { elTimerWrap.classList.remove('on'); if (elSmoothWrap) elSmoothWrap.classList.remove('on'); }
 
   /* Arrow: fare target in fare modes; nearest police car in chase mode
      (so you can see where the threat is); tour target in tour mode;
@@ -5156,7 +5409,7 @@ function startGame() {
   running = true; paused = false;
   game.money = 0; game.fares = 0;
   game.chaseT = 0; game.caughtT = 0; game.timeLeft = 0; game.limit = 0;
-  game.fareHits = 0; game.mood = null; game.runT0 = performance.now();
+  game.fareHits = 0; game.comfort = 0.7; game.mood = null; game.runT0 = performance.now();
   hitCooldown = 0; hitGrace = 3;
   player.speed = 0;
   camInit = false;
@@ -5320,6 +5573,7 @@ if (location.hash.indexOf('dev') >= 0) {
     paint: paintAuth
   };
   window.__vehicle = () => vehicle;
+  window.__lean = () => ({ roll: leanRoll, pivot: vehicle.userData.leanPivot ? vehicle.userData.leanPivot.rotation.z : null, comfort: game.comfort });
   window.__vehDef = vehDef;
   window.__applyVehicle = applyVehicle;
   window.__buyVehicle = buyVehicle;
@@ -5366,7 +5620,7 @@ if (location.hash.indexOf('dev') >= 0) {
   window.__realTuk = realTuk; /* vehicles-real.js models */
   window.__realTaxi = realTaxi;
   window.__p4 = { bumps: bumpN, kiosks: kioskN, cableVerts: cablePts.length / 3, zoneAt, kioskSpots };
-  window.__bld = { placed: () => placed.length, obbs: () => obbs.length, obbList: obbs, footprints: () => (typeof FOOTPRINTS !== 'undefined' ? FOOTPRINTS.length : 0), fpPlaced: () => fpPlaced, wings: () => wingN, setbacks: () => setbackN };
+  window.__bld = { junc: () => juncN, rej: () => wRej, wall: () => wallN, back: () => backN, placed: () => placed.length, obbs: () => obbs.length, obbList: obbs, footprints: () => (typeof FOOTPRINTS !== 'undefined' ? FOOTPRINTS.length : 0), fpPlaced: () => fpPlaced, wings: () => wingN, setbacks: () => setbackN };
 }
 
 /* ------------------------------------------------------------------ route + minimap */

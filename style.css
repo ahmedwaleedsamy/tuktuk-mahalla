@@ -44,6 +44,11 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #timerfill{height:100%;width:100%;border-radius:99px;background:#7ee0a8;transition:background .3s}
 #timerfill.warn{background:#ffd479}
 #timerfill.bad{background:#ff7a6b}
+/* 2026-12-18 — smooth-driving meter (the passenger's tip): a thin second
+   bar under the timer, only while a passenger is aboard. */
+#smoothwrap{height:3px;border-radius:99px;background:rgba(255,255,255,.12);margin-top:4px;overflow:hidden;opacity:0;transition:opacity .2s}
+#smoothwrap.on{opacity:1}
+#smoothfill{height:100%;width:70%;border-radius:99px;background:#7ec8e0;transition:background .3s}
 
 /* ---------- compass (N1) ---------- */
 #compass{
