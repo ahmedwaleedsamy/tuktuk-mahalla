@@ -18,7 +18,7 @@ const SET_DEFAULTS = {
   camHeight: 2.5, camDist: 4.2, camFov: 68,
   traffic: 10, pedCount: 20, peds: true,
   tod: 'dusk', sound: true, sfx: true, fog: false,
-  engineVol: 0.6, sfxVol: 1.0,
+  engineVol: 0.6, sfxVol: 1.0, ambVol: 0.7,
   topSpeed: 45, steering: 1.0, difficulty: 'easy', mode: 'fare',
   musicVol: 0.55, musicOn: true,
   quality: 'high', plTrack: 0, plShuffle: false,
@@ -52,8 +52,11 @@ SET.sfx = SET.sfx !== false;
 SET.fog = !!SET.fog;
 if (typeof SET.engineVol !== 'number' || !isFinite(SET.engineVol)) SET.engineVol = 0.6;
 if (typeof SET.sfxVol !== 'number' || !isFinite(SET.sfxVol)) SET.sfxVol = 1.0;
+/* 2026-12-18 — street ambience level (دوشة الشارع), 0..1. */
+if (typeof SET.ambVol !== 'number' || !isFinite(SET.ambVol)) SET.ambVol = 0.7;
 SET.engineVol = clamp(SET.engineVol, 0, 1);
 SET.sfxVol = clamp(SET.sfxVol, 0, 1);
+SET.ambVol = clamp(SET.ambVol, 0, 1);
 
 /* ------------------------------------------------------------------ player profile + garage (N6) */
 /* Local player profile: virtual in-game money ONLY — no real payments, no
@@ -64,6 +67,11 @@ const PLAYER_DEFAULTS = {
   name: 'أسطى', wallet: 0, shifts: 0,
   owned: ['tuk1'], activeVehicle: 'tuk1',
   colors: ['yellow'], activeColor: 'yellow',
+  /* 2026-12-18 — paid upgrades (see UPGRADES in the garage catalogue).
+     Every one of them pays better or buys patience; NONE of them touches
+     speed, steering, jump or drift, so the handling stays exactly what
+     Ahmed tuned. */
+  upgrades: { seats: 0, meter: 0, rep: 0, horn: 0 },
   /* Phase 4 — last local change (ms epoch). Drives the cloud merge rule:
      the newer side wins (see the Firebase section below). */
   updatedAt: 0
@@ -83,6 +91,15 @@ if (PLAYER.owned.indexOf(PLAYER.activeVehicle) < 0) PLAYER.activeVehicle = 'tuk1
 if (!Array.isArray(PLAYER.colors) || PLAYER.colors.indexOf('yellow') < 0) PLAYER.colors = ['yellow'];
 if (PLAYER.colors.indexOf(PLAYER.activeColor) < 0) PLAYER.activeColor = 'yellow';
 PLAYER.updatedAt = Math.max(0, Math.floor(Number(PLAYER.updatedAt)) || 0);
+/* 2026-12-18 — upgrade levels: clamped to each upgrade's range here (not
+   against the catalogue, which is declared further down), so a hand-edited
+   or pre-upgrade save can never grant an out-of-range perk. */
+const U_MAX = { seats: 3, meter: 3, rep: 3, horn: 2 };
+if (!PLAYER.upgrades || typeof PLAYER.upgrades !== 'object') PLAYER.upgrades = {};
+for (const k in U_MAX) {
+  const v = Math.floor(Number(PLAYER.upgrades[k]));
+  PLAYER.upgrades[k] = isFinite(v) ? Math.max(0, Math.min(U_MAX[k], v)) : 0;
+}
 /* Phase 4 — every profile change stamps updatedAt and schedules a cloud
    push (debounced, best-effort, never blocking). The push itself is a
    no-op unless a user is signed in AND Firebase is configured.
@@ -137,6 +154,7 @@ function profileToCloud() {
     wallet: PLAYER.wallet,
     shiftsCompleted: PLAYER.shifts,
     garage: { colors: PLAYER.colors.slice(), vehicles: PLAYER.owned.slice() },
+    upgrades: Object.assign({}, PLAYER.upgrades),
     activeVehicle: PLAYER.activeVehicle,
     activeColor: PLAYER.activeColor
   };
@@ -152,6 +170,12 @@ function applyCloudProfile(d) {
   if (Array.isArray(g.colors) && g.colors.indexOf('yellow') >= 0) PLAYER.colors = g.colors.filter((c) => PAINTS.some((p) => p.id === c));
   if (VEHICLES[d.activeVehicle] && PLAYER.owned.indexOf(d.activeVehicle) >= 0) PLAYER.activeVehicle = d.activeVehicle;
   if (PAINTS.some((p) => p.id === d.activeColor) && PLAYER.colors.indexOf(d.activeColor) >= 0) PLAYER.activeColor = d.activeColor;
+  if (d.upgrades && typeof d.upgrades === 'object') {
+    for (const k in U_MAX) {
+      const v = Math.floor(Number(d.upgrades[k]));
+      if (isFinite(v)) PLAYER.upgrades[k] = Math.max(0, Math.min(U_MAX[k], v));
+    }
+  }
 }
 async function cloudInit() {
   if (!FIREBASE_CONFIG || fbApp || fbStatus === 'loading') return false;
@@ -360,6 +384,23 @@ const VEHICLES = {
     speedMult: 1.35, steerMult: 0.8, kind: 'taxi',
     seat: TAXI.seat, ground: TAXI.ground, mid: TAXI.mid }
 };
+/* 2026-12-18 — upgrades: the progression Ahmed asked for. Four lines, each
+   with 2-3 levels, bought from the garage with the wallet money a shift
+   pays (~75-130 ج). Deliberately fare-economy only:
+     seats  مقاعد مريحة   — the smooth-driving tip can reach 10/12/14 ج (base 8)
+     meter  عداد أجرة     — +2 ج base fare per level
+     rep    سمعة الأسطى   — a waiting passenger tolerates +8 s before the
+                            rival tuk-tuk takes him (see the rival section)
+     horn   كلاكس قوي     — the horn clears pedestrians 15/19/23 m out
+   Nothing here multiplies speed, steering, jump or drift. */
+const UPGRADES = {
+  seats: { id: 'seats', name: 'مقاعد مريحة', desc: 'الراكب بيدفع بقشيش أكتر للسواقة الناعمة', prices: [120, 240, 400] },
+  meter: { id: 'meter', name: 'عداد أجرة ديجيتال', desc: '+٢ ج على أجرة كل مشوار', prices: [150, 300, 500] },
+  rep: { id: 'rep', name: 'سمعة الأسطى', desc: 'الراكب يستناك ٨ ثواني زيادة قبل ما توكتوك تاني يخطفه', prices: [100, 220, 380] },
+  horn: { id: 'horn', name: 'كلاكس قوي', desc: 'البوق بيبعّد المشاة من مسافة أوسع', prices: [80, 200] }
+};
+function upLevel(id) { return (PLAYER.upgrades && PLAYER.upgrades[id]) || 0; }
+function upPrice(id) { const u = UPGRADES[id]; const l = upLevel(id); return u && l < u.prices.length ? u.prices[l] : null; }
 function vehDef() { return VEHICLES[PLAYER.activeVehicle] || VEHICLES.tuk1; }
 /* Effective speed/steering: difficulty base × active vehicle. Capped so the
    taxi on hard (65 × 1.35) does not turn into a rocket. */
@@ -1550,6 +1591,10 @@ function roadFreeAt(x, z, margin) {
   const nr = nearestRoad(x, z, 60);
   return !nr || nr.edge > margin;
 }
+/* 2026-12-18 — every facade the street wall builds is recorded here, so the
+   shop-sign pass further down can hang a sign on it. The wall pass is the
+   only place that knows a building's facade plane and which way it faces. */
+const wallFacades = [];
 let wallN = 0, wallSkip = 0, backN = 0; const wRej = { road: 0, clear: 0, obb: 0, core: 0, wide: 0, slots: 0 };
 for (const L of LINES) {
   if (L.cls === 'footway') continue;
@@ -1602,6 +1647,7 @@ for (const L of LINES) {
           pick(ZONE_COLS[zone] || WALLS_OK), false, { props, front: true });
         placed.push(1);
         wallN++;
+        if (wallFacades.length < 6000) wallFacades.push({ x: fx, z: fz, ang, nx: -nx * side, nz: -nz * side, w: bw, h, zone });
         /* 2026-12-18 — block interior: one plain back building behind the
            street wall, so a block reads as built-up from above instead of a
            dirt lot behind a row of facades. Cheap box (no props, no
@@ -1868,50 +1914,499 @@ function addUPole(x, z, h) {
   addQuad(B_upole, { x: x - r, y: 0, z: z + r }, { x: x - r, y: 0, z: z - r }, { x: x - r, y: h, z: z - r }, { x: x - r, y: h, z: z + r }, [[0, 0], [1, 0], [1, 1], [0, 1]], { x: -1, y: 0, z: 0 }, null);
 }
 const cablePts = [];
-function addCableStreet(name) {
+/* (the cable builder that used to sit here covered two named streets only;
+   it is replaced by addCableLine over every main street — see the local
+   flavour section.) */
+/* 2026-12-18 — the wire tangle and the pole line are built further down, in
+   the pavement-life section (addCableLine runs over every main street, and
+   the poles/cables meshes are added there once the runs are known). */
+
+/* ------------------------------------------------------------------ pavement life + local flavour (2026-12-18)
+   Ahmed's list after the city rebuild: life on the pavement (vegetable
+   carts, a street vendor's stall, café tables, kids playing with a ball)
+   and the local flavour that makes a Mahalla street read as Mahalla (shop
+   signs carrying Egyptian names, real OSM street-name plates, wall ad
+   boards, and the overhead wire tangle over the main streets).
+
+   Budget rules, same as every other prop family in this file:
+     - each family is merged into ONE buffer = one draw call, no per-prop
+       meshes and no collision geometry (they are street dressing, like the
+       bins and benches above);
+     - nothing lands on the carriageway: a spot is rejected unless
+       nearestRoad puts the kerb edge between 0.35 m and 2.95 m away (the
+       sidewalk band) and no building OBB is within 1.2 m;
+     - counts are capped and placement is hash-seeded, so the city looks the
+       same on every load and the cost is fixed.
+   Draw calls added: pavement props 1, balls 1, shop signs 1, plates 2,
+   ad boards 2. */
+
+/* --- shared helpers for the text atlases ------------------------------- */
+function atlasUV(col, row, cols, rows) {
+  const u0 = col / cols, u1 = (col + 1) / cols;
+  const v0 = 1 - (row + 1) / rows, v1 = 1 - row / rows;
+  return [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+}
+/* Shrink until the text fits the cell. Arabic shaping is the canvas's own
+   (same as the landmark signs), so no bidi handling is needed here. */
+function fitCanvasText(g, text, maxW, px) {
+  let size = px;
+  const set = () => { g.font = 'bold ' + size + 'px Arial, "Noto Sans Arabic", sans-serif'; };
+  set();
+  while (size > 8 && g.measureText(text).width > maxW) { size = Math.floor(size * 0.93); set(); }
+  return size;
+}
+/* One textured panel centred at (x, z), height yc, normal (nx, nz).
+   doubleFace adds the back face with mirrored UVs, so a freestanding plate
+   reads correctly from both directions instead of showing mirrored text. */
+function addPanel(B, x, z, nx, nz, w, h, yc, uv, doubleFace) {
+  const tx = nz, tz = -nx;
+  const hw = w / 2, hh = h / 2;
+  const p0 = { x: x - tx * hw, y: yc - hh, z: z - tz * hw };
+  const p1 = { x: x + tx * hw, y: yc - hh, z: z + tz * hw };
+  const p2 = { x: x + tx * hw, y: yc + hh, z: z + tz * hw };
+  const p3 = { x: x - tx * hw, y: yc + hh, z: z - tz * hw };
+  addQuad(B, p0, p1, p2, p3, uv, { x: nx, y: 0, z: nz }, null);
+  if (doubleFace) addQuad(B, p1, p0, p3, p2, [uv[1], uv[0], uv[3], uv[2]], { x: -nx, y: 0, z: -nz }, null);
+}
+
+/* --- 1. shop signs: 64 Egyptian shop names in one atlas ----------------- */
+/* Names, not category words (Ahmed's rule of 2026-12-17: no «محل / مطعم /
+   سوبر ماركت» on a facade). Each is a plausible Mahalla shopfront, invented
+   for the game — no real brand is claimed. */
+const SHOP_NAMES = [
+  'بقالة الحاج سيد', 'مخبز أبو خالد', 'قهوة النادي', 'ورشة عم رجب',
+  'حلاق الأسطى فتحي', 'عطارة الشفاء', 'موبايلات النور', 'جزارة أبو حمزة',
+  'كشري التحرير', 'فول وطعمية الصفا', 'مكتبة الأمل', 'صيدلية الشعبية',
+  'بلاستيك المحلة', 'حداد أبو علي', 'نجارة الحاج مسعد', 'ألبان وأجبان النور',
+  'فرن الشامي', 'عصير قصب الأسطى حسن', 'سوبر ماركت الوفاء', 'حلويات قنديل',
+  'بصريات النيل', 'مفروشات الأمانة', 'كاوتش السلام', 'ميكانيكا عم صابر',
+  'دش وستالايت النجوم', 'خضار وفاكهة منصور', 'سمك بلطي طازة', 'دجاج وطيور أبو مالك',
+  'أدوات منزلية الشرق', 'كهرباء الحاج رشاد', 'سباكة عم مجدي', 'مقاولات النصر',
+  'ملابس أطفال', 'أحذية الشعب', 'عطور الشرق', 'سجاد وكليم',
+  'ألوميتال الحاج سامي', 'رخام وجرانيت الأمل', 'غيار زيت سريع', 'بوفيه المحطة',
+  'سندوتشات الشامي', 'مشويات أبو رامي', 'كافيتريا الصفوة', 'مطعم البركة',
+  'بيتزا الأصدقاء', 'آيس كريم وحلويات', 'عصائر طبيعية', 'بقالة التوفيق',
+  'تموين العيلة', 'لوازم مدرسية', 'ألعاب أطفال', 'ورشة ألومنيوم',
+  'خراطة عم إبراهيم', 'دوكو وسمكرة', 'مغسلة الملابس', 'كوافير نور',
+  'حريمي وأطفال', 'رجالي كلاسيك', 'شنط وأحذية', 'موبايلات وصيانة',
+  'كمبيوتر وتصليح', 'بلاستيك وأدوات', 'قرطاسية الأمل', 'بوفيه الجامع'
+];
+/* [background, text] — painted-metal sign colours, the saturated red/green/
+   navy/yellow bands that break an Egyptian street wall into premises. */
+const SIGN_STYLES = [
+  ['#8a1c1c', '#ffe9b0'], ['#12386b', '#ffffff'], ['#0f5a3a', '#f4ffd9'],
+  ['#f2c245', '#241608'], ['#f4f1e6', '#8a1c1c'], ['#5a1c5a', '#ffe9f7'],
+  ['#1c1c22', '#f2c245'], ['#c85a2a', '#ffffff']
+];
+const texShopSigns = makeTex(2048, 512, (g, w, h) => {
+  g.fillStyle = '#0d0d10'; g.fillRect(0, 0, w, h);
+  const CW = w / 8, CH = h / 8;
+  for (let i = 0; i < 64; i++) {
+    const x = (i % 8) * CW, y = ((i / 8) | 0) * CH;
+    const st = SIGN_STYLES[i % SIGN_STYLES.length];
+    g.fillStyle = st[0]; g.fillRect(x + 1, y + 1, CW - 2, CH - 2);
+    g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 2;
+    g.strokeRect(x + 3, y + 3, CW - 6, CH - 6);
+    g.fillStyle = st[1];
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    fitCanvasText(g, SHOP_NAMES[i], CW * 0.86, Math.floor(CH * 0.6));
+    g.fillText(SHOP_NAMES[i], x + CW / 2, y + CH / 2 + 1);
+  }
+});
+const matShopSign = new THREE.MeshBasicMaterial({ map: texShopSigns });
+const B_shopSign = newBuf(false);
+
+/* The street-wall pass recorded every facade it built (wallFacades). A sign
+   sits on the shop band of that facade, just under the awning (2.97 m), the
+   way a painted shop sign does — never floating in the road, never inside
+   the awning or the projecting blade above it. */
+let signN = 0;
+for (const f of wallFacades) {
+  if (signN >= 4200) break;
+  if (f.zone === 'fact') continue;
+  if (hash01(f.x * 1.31 + 7.7, f.z * 0.77 - 3.3) > 0.5) continue;  /* ~half of the wall gets one */
+  const sw = Math.min(f.w * 0.74, 3.5);
+  if (sw < 1.7) continue;
+  const cell = Math.floor(hash01(f.x - 4.4, f.z + 9.1) * 64) % 64;
+  addPanel(B_shopSign, f.x + f.nx * 0.07, f.z + f.nz * 0.07, f.nx, f.nz,
+    sw, 0.72, 2.56, atlasUV(cell % 8, (cell / 8) | 0, 8, 8), false);
+  signN++;
+  /* a wide shopfront carries two signs, so one long wall reads as two
+     premises instead of one giant shop */
+  if (f.w > 9 && hash01(f.x + 2.2, f.z - 5.5) < 0.45) {
+    const cell2 = Math.floor(hash01(f.x + 8.8, f.z - 2.2) * 64) % 64;
+    const sw2 = Math.min(f.w * 0.4, 3.0);
+    const off = (hash01(f.x - 1.1, f.z + 6.6) < 0.5 ? 1 : -1) * f.w * 0.25;
+    const tx = f.nz, tz = -f.nx;
+    addPanel(B_shopSign, f.x + f.nx * 0.07 + tx * off, f.z + f.nz * 0.07 + tz * off, f.nx, f.nz,
+      sw2, 0.72, 2.56, atlasUV(cell2 % 8, (cell2 / 8) | 0, 8, 8), false);
+    signN++;
+  }
+}
+if (signN) scene.add(new THREE.Mesh(toGeom(B_shopSign), matShopSign));
+
+/* --- 2. street-name plates: the real OSM names, on posts at the kerb ---- */
+/* 1,798 distinct names is far too many for one atlas, so the 32 longest
+   streets in the map data get a plate cell — those are the ones a player
+   actually drives down. A street whose name is not in the atlas simply gets
+   no plate (never a wrong name). */
+const PLATE_NAMES = (() => {
+  const len = new Map();
   for (const L of LINES) {
-    if (L.name !== name) continue;
-    const half = L.w / 2;
-    const sidePoles = { '1': [], '-1': [] };
+    if (!L.name || L.w < 9) continue;
+    let d = 0;
     for (let i = 0; i < L.pts.length - 1; i++) {
-      const a = L.pts[i], b = L.pts[i + 1];
-      const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-      if (segLen < 4) continue;
-      /* Phase 8 — rotation fix (atan2(dz, dx), same as buildings): the
-         crossarm's long side is local z = road normal, so it sits square
-         across the street instead of skewing on diagonal roads. */
-      const ang = Math.atan2(b.z - a.z, b.x - a.x);
-      const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
-      const n = Math.max(1, Math.floor(segLen / 35));
-      for (let k = 0; k < n; k++) {
-        const t = (k + 0.5) / n;
-        const px = lerp(a.x, b.x, t), pz = lerp(a.z, b.z, t);
-        for (const side of [1, -1]) {
-          const x = px + nx * side * (half + 1.6), z = pz + nz * side * (half + 1.6);
-          addUPole(x, z, 6.5);
-          addBox(B_upole, x, z, 0.14, 0.14, 1.7, ang, 6.35, DUMMY_COL);
-          sidePoles[String(side)].push({ x, z });
-        }
-      }
+      /* only the part inside the built core counts — a 5 km ring road
+         outside the city should not push a real street off the atlas */
+      const mx = (L.pts[i].x + L.pts[i + 1].x) / 2, mz = (L.pts[i].z + L.pts[i + 1].z) / 2;
+      if (inCore(mx, mz)) d += Math.hypot(L.pts[i + 1].x - L.pts[i].x, L.pts[i + 1].z - L.pts[i].z);
     }
-    for (const side of ['1', '-1']) {
-      const arr = sidePoles[side];
-      for (let i = 0; i < arr.length - 1; i++) {
-        const p0 = arr[i], p1 = arr[i + 1];
-        const d = Math.hypot(p1.x - p0.x, p1.z - p0.z);
-        if (d > 60 || d < 5) continue; /* skip gaps between polylines */
-        const px = -(p1.z - p0.z) / d, pz = (p1.x - p0.x) / d;
-        for (const off of [-0.7, 0.7]) {
-          const mx = (p0.x + p1.x) / 2 + px * off, mz = (p0.z + p1.z) / 2 + pz * off;
-          cablePts.push(p0.x + px * off, 6.5, p0.z + pz * off, mx, 6.1, mz);
-          cablePts.push(mx, 6.1, mz, p1.x + px * off, 6.5, p1.z + pz * off);
-        }
+    if (d > 0) len.set(L.name, (len.get(L.name) || 0) + d);
+  }
+  return [...len.entries()].sort((a, b) => b[1] - a[1]).slice(0, 64).map((e) => e[0]);
+})();
+const plateCell = new Map(PLATE_NAMES.map((n, i) => [n, i]));
+const texPlates = makeTex(1024, 1024, (g, w, h) => {
+  g.fillStyle = '#d8d8d2'; g.fillRect(0, 0, w, h);
+  const CW = w / 4, CH = h / 16;      /* 4 x 16 = 64 plates, 4:1 like the board */
+  for (let i = 0; i < 64; i++) {
+    const x = (i % 4) * CW, y = ((i / 4) | 0) * CH;
+    g.fillStyle = '#f6f6f2'; g.fillRect(x + 1, y + 1, CW - 2, CH - 2);
+    g.strokeStyle = '#12386b'; g.lineWidth = 6;
+    g.strokeRect(x + 6, y + 6, CW - 12, CH - 12);
+    g.fillStyle = '#12386b';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    fitCanvasText(g, PLATE_NAMES[i], CW * 0.84, Math.floor(CH * 0.44));
+    g.fillText(PLATE_NAMES[i], x + CW / 2, y + CH / 2);
+  }
+});
+const matPlates = new THREE.MeshBasicMaterial({ map: texPlates });
+const B_plate = newBuf(false), B_platePost = newBuf(false);
+let plateN = 0;
+for (const L of LINES) {
+  const cell = plateCell.get(L.name);
+  if (cell === undefined) continue;
+  const half = L.w / 2;
+  let run = 0;
+  for (let i = 0; i < L.pts.length - 1; i++) {
+    const a = L.pts[i], b = L.pts[i + 1];
+    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+    if (segLen < 6) { run += segLen; continue; }
+    const ang = Math.atan2(b.z - a.z, b.x - a.x);
+    const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
+    for (let k = Math.max(1, Math.ceil(run / 150)); k * 150 <= run + segLen && plateN < 340; k++) {
+      const t = (k * 150 - run) / segLen;
+      const side = k % 2 ? 1 : -1;
+      const px = lerp(a.x, b.x, t) + nx * side * (half + 2.35);
+      const pz = lerp(a.z, b.z, t) + nz * side * (half + 2.35);
+      if (!inCore(px, pz) || inClearRect(px, pz)) continue;
+      if (!roadFreeAt(px, pz, 0.25)) continue;
+      if (obbHit(px, pz, 0.6, 0.6, 0, 0.05)) continue;
+      addBox(B_platePost, px, pz, 0.09, 2.12, 0.09, ang, SIDEWALK_Y, DUMMY_COL);
+      /* faces along the street, so you read it as you drive up to it */
+      addPanel(B_plate, px, pz, Math.cos(ang), Math.sin(ang), 1.45, 0.36, SIDEWALK_Y + 1.98,
+        atlasUV(cell % 4, (cell / 4) | 0, 4, 16), true);
+      plateN++;
+    }
+    run += segLen;
+  }
+}
+scene.add(new THREE.Mesh(toGeom(B_platePost), new THREE.MeshStandardMaterial({ color: 0x6d6d72, roughness: 0.7, metalness: 0.3 })));
+if (plateN) scene.add(new THREE.Mesh(toGeom(B_plate), matPlates));
+
+/* --- 3. wall ad boards: the painted-advertising look, freestanding ------- */
+const AD_TEXTS = [
+  ['مياه غازية', 'باردة على طول'], ['شاي العروسة', 'الطعم الأصلي'],
+  ['موبايل جديد', 'قسط شهري'], ['عرض الصيف', 'خصم ٢٠٪'],
+  ['صابون الغسيل', 'نظافة وبس'], ['بوية ودهانات', 'ألوان تفرح'],
+  ['كشري', 'طبق بـ ١٥ جنيه'], ['دخان بلدي', 'من المصنع']
+];
+const texAds = makeTex(1024, 512, (g, w, h) => {
+  const CW = w / 4, CH = h / 2;
+  const bgs = ['#12386b', '#8a1c1c', '#0f5a3a', '#f2c245', '#5a1c5a', '#c85a2a', '#1c1c22', '#f4f1e6'];
+  const fgs = ['#ffffff', '#ffe9b0', '#f4ffd9', '#241608', '#ffe9f7', '#ffffff', '#f2c245', '#8a1c1c'];
+  for (let i = 0; i < 8; i++) {
+    const x = (i % 4) * CW, y = ((i / 4) | 0) * CH;
+    g.fillStyle = bgs[i]; g.fillRect(x, y, CW, CH);
+    g.fillStyle = fgs[i];
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = 'bold 34px Arial, "Noto Sans Arabic", sans-serif';
+    fitCanvasText(g, AD_TEXTS[i][0], CW * 0.86, 34);
+    g.fillText(AD_TEXTS[i][0], x + CW / 2, y + CH * 0.38);
+    fitCanvasText(g, AD_TEXTS[i][1], CW * 0.8, 26);
+    g.fillText(AD_TEXTS[i][1], x + CW / 2, y + CH * 0.68);
+  }
+});
+const matAds = new THREE.MeshBasicMaterial({ map: texAds });
+const B_adBoard = newBuf(false), B_adPost = newBuf(false);
+let adN = 0;
+for (const L of LINES) {
+  if (adN >= 80) break;
+  if (L.w < 12) continue;
+  const half = L.w / 2;
+  let run = 0;
+  for (let i = 0; i < L.pts.length - 1; i++) {
+    const a = L.pts[i], b = L.pts[i + 1];
+    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+    if (segLen < 8) { run += segLen; continue; }
+    const ang = Math.atan2(b.z - a.z, b.x - a.x);
+    const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
+    for (let k = Math.max(1, Math.ceil(run / 210)); k * 210 <= run + segLen && adN < 80; k++) {
+      const t = (k * 210 - run) / segLen;
+      const side = k % 2 ? -1 : 1;
+      const px = lerp(a.x, b.x, t) + nx * side * (half + 1.95);
+      const pz = lerp(a.z, b.z, t) + nz * side * (half + 1.95);
+      if (!inCore(px, pz) || inClearRect(px, pz)) continue;
+      if (!roadFreeAt(px, pz, 0.3)) continue;
+      if (obbHit(px, pz, 2.4, 0.6, ang, 0.05)) continue;
+      const tx = Math.cos(ang), tz = Math.sin(ang);
+      for (const o of [-1.05, 1.05]) {
+        addBox(B_adPost, px + tx * o, pz + tz * o, 0.12, 2.3, 0.12, ang, SIDEWALK_Y, DUMMY_COL);
+      }
+      const cell = Math.floor(hash01(px + 3.7, pz - 8.1) * 8) % 8;
+      addPanel(B_adBoard, px - nx * side * 0.08, pz - nz * side * 0.08, -nx * side, -nz * side,
+        2.5, 1.5, SIDEWALK_Y + 1.55, atlasUV(cell % 4, (cell / 4) | 0, 4, 2), true);
+      adN++;
+    }
+    run += segLen;
+  }
+}
+scene.add(new THREE.Mesh(toGeom(B_adPost), new THREE.MeshStandardMaterial({ color: 0x4a4a50, roughness: 0.8 })));
+if (adN) scene.add(new THREE.Mesh(toGeom(B_adBoard), matAds));
+
+/* --- 4. pavement life: carts, a vendor, café tables, kids --------------- */
+const B_life = newBuf(true);
+/* shirt colours for the pavement people (kept local: PED_COLS lives further
+   down, in the traffic/peds section) */
+const LIFE_COLS = [0x8e4b3f, 0x2f5f4a, 0x3c4f7a, 0x8a6a33, 0x4a4a52, 0x7a3f6a, 0xb98a4a];
+const LC = (hex) => new THREE.Color(hex);
+const PC = {
+  wood: 0x8a6a42, wood2: 0x6b5236, metal: 0x9aa0a6, dark: 0x2b2b30, tyre: 0x1b1b20,
+  canvas: 0xe4dcc4, crate: 0xa8834f, green: 0x2f6b3c, red: 0xb03a2e, orange: 0xd9822b,
+  yellow: 0xd8b23a, aubergine: 0x4a2b52, tomato: 0xc0392b, leaf: 0x3f7a45, table: 0x7a5a38,
+  shisha: 0x9a8a5a, glass: 0x6f8f8a
+};
+/* A tiny standing/sitting figure: legs, torso, head. 3 boxes standing,
+   2 sitting — cheap, and at 2 m it reads as a person on the pavement. */
+function propFigure(x, z, ang, hgt, shirt, sitting) {
+  const w = 0.34, d = 0.22;
+  const legH = sitting ? 0 : hgt * 0.42;
+  const torH = hgt * 0.42;
+  if (!sitting) {
+    addBox(B_life, x, z, w * 0.9, legH, d * 0.9, ang, SIDEWALK_Y, LC(0x2f3a4a));
+  }
+  addBox(B_life, x, z, w, torH, d, ang, SIDEWALK_Y + legH, LC(shirt));
+  addBox(B_life, x, z, 0.2, 0.2, 0.19, ang, SIDEWALK_Y + legH + torH, LC(0xa9793f));
+}
+/* Vegetable cart: bed, four legs, two wheels, side rails, produce on top,
+   the vendor behind it. ~20 boxes. */
+function propCart(x, z, ang, nx, nz) {
+  const y = SIDEWALK_Y;
+  addBox(B_life, x, z, 1.85, 0.1, 1.1, ang, y + 0.72, LC(PC.wood));
+  for (const ox of [-0.75, 0.75]) for (const oz of [-0.45, 0.45]) {
+    addBox(B_life, x + Math.cos(ang) * ox - Math.sin(ang) * oz, z + Math.sin(ang) * ox + Math.cos(ang) * oz,
+      0.08, 0.72, 0.08, ang, y, LC(PC.wood2));
+  }
+  for (const oz of [-0.6, 0.6]) {
+    addBox(B_life, x - Math.sin(ang) * oz, z + Math.cos(ang) * oz, 0.12, 0.6, 0.6, ang, y + 0.3, LC(PC.tyre));
+  }
+  for (const oz of [-0.52, 0.52]) {
+    addBox(B_life, x - Math.sin(ang) * oz, z + Math.cos(ang) * oz, 1.85, 0.24, 0.06, ang, y + 0.82, LC(PC.wood2));
+  }
+  const prods = [PC.tomato, PC.leaf, PC.orange, PC.aubergine, PC.yellow];
+  for (let i = 0; i < 4; i++) {
+    const ox = -0.62 + i * 0.41;
+    addBox(B_life, x + Math.cos(ang) * ox, z + Math.sin(ang) * ox, 0.36, 0.2, 0.7, ang, y + 0.82,
+      LC(prods[(i + Math.floor(hash01(x, z) * 5)) % 5]));
+  }
+  propFigure(x - nx * 0.95, z - nz * 0.95, ang, 1.05, pick(LIFE_COLS), false);
+}
+/* Street vendor stall: table, awning on two poles, crates, the vendor. */
+function propStall(x, z, ang, nx, nz) {
+  const y = SIDEWALK_Y;
+  addBox(B_life, x, z, 1.5, 0.08, 0.85, ang, y + 0.84, LC(PC.table));
+  for (const ox of [-0.6, 0.6]) for (const oz of [-0.32, 0.32]) {
+    addBox(B_life, x + Math.cos(ang) * ox - Math.sin(ang) * oz, z + Math.sin(ang) * ox + Math.cos(ang) * oz,
+      0.07, 0.84, 0.07, ang, y, LC(PC.wood2));
+  }
+  for (const oz of [-0.62, 0.62]) {
+    addBox(B_life, x - Math.sin(ang) * oz, z + Math.cos(ang) * oz, 0.07, 2.2, 0.07, ang, y, LC(PC.metal));
+  }
+  addBox(B_life, x, z, 2.0, 0.06, 1.7, ang, y + 2.2, LC(PC.canvas));
+  addBox(B_life, x, z, 1.9, 0.28, 0.05, ang, y + 1.95, LC(PC.green));
+  addBox(B_life, x + Math.cos(ang) * 0.5, z + Math.sin(ang) * 0.5, 0.45, 0.34, 0.4, ang, y, LC(PC.crate));
+  addBox(B_life, x + Math.cos(ang) * 0.5, z + Math.sin(ang) * 0.5, 0.42, 0.3, 0.38, ang, y + 0.34, LC(PC.crate));
+  addBox(B_life, x, z, 0.4, 0.16, 0.3, ang, y + 0.92, LC(PC.orange));
+  propFigure(x - nx * 0.85, z - nz * 0.85, ang, 1.05, pick(LIFE_COLS), false);
+}
+/* Café seating: two tables, chairs, a couple of seated men, a shisha. */
+function propCafe(x, z, ang) {
+  const y = SIDEWALK_Y;
+  for (const ox of [-0.85, 0.85]) {
+    const cx = x + Math.cos(ang) * ox, cz = z + Math.sin(ang) * ox;
+    addBox(B_life, cx, cz, 0.72, 0.06, 0.72, ang, y + 0.72, LC(PC.table));
+    addBox(B_life, cx, cz, 0.08, 0.72, 0.08, ang, y, LC(PC.metal));
+    for (const oz of [-0.62, 0.62]) {
+      addBox(B_life, cx - Math.sin(ang) * oz, cz + Math.cos(ang) * oz, 0.42, 0.42, 0.42, ang, y + 0.2, LC(PC.wood2));
+      addBox(B_life, cx - Math.sin(ang) * oz * 1.1, cz + Math.cos(ang) * oz * 1.1, 0.42, 0.5, 0.07, ang, y + 0.6, LC(PC.wood2));
+    }
+    if (hash01(cx + 1.7, cz - 2.3) < 0.6) propFigure(cx - Math.sin(ang) * 0.62, cz + Math.cos(ang) * 0.62, ang, 0.95, pick(LIFE_COLS), true);
+  }
+  addBox(B_life, x, z, 0.2, 0.26, 0.2, ang, y, LC(PC.shisha));
+  addBox(B_life, x, z, 0.06, 0.5, 0.06, ang, y + 0.26, LC(PC.metal));
+  addBox(B_life, x, z, 0.14, 0.12, 0.14, ang, y + 0.76, LC(PC.dark));
+}
+/* Kids playing: three small figures around a ball (the ball itself is the
+   animated InstancedMesh below, so it can actually travel between them). */
+const ballSpots = [];
+function propKids(x, z, ang) {
+  const y = SIDEWALK_Y;
+  const cols = [0xd94f4f, 0x3f7ac0, 0xe0b83a, 0x3f9a6a];
+  const kid = [];
+  for (let i = 0; i < 3; i++) {
+    const a = ang + i * 2.1;
+    const kx = x + Math.cos(a) * 0.85, kz = z + Math.sin(a) * 0.85;
+    addBox(B_life, kx, kz, 0.28, 0.3, 0.2, ang, y, LC(0x3a4a5a));
+    addBox(B_life, kx, kz, 0.3, 0.32, 0.21, ang, y + 0.3, LC(cols[i % cols.length]));
+    addBox(B_life, kx, kz, 0.17, 0.17, 0.16, ang, y + 0.62, LC(0xa9793f));
+    kid.push({ x: kx, z: kz });
+  }
+  ballSpots.push({ a: kid[0], b: kid[1], phase: hash01(x, z) * 6.28 });
+}
+/* Placement: walk every street, every ~85 m, alternate sides, hash-gated so
+   the pattern never looks like a grid. One spot check keeps them all off the
+   carriageway and out of buildings/landmarks/kiosks. */
+const LIFE_TYPES = { cart: 0, stall: 0, cafe: 0, kids: 0 };
+const LIFE_CAP = { cart: 70, stall: 45, cafe: 45, kids: 55 };
+const lifeSpots = [];
+for (const L of LINES) {
+  if (L.w < 9 || L.cls === 'footway') continue;
+  const half = L.w / 2;
+  let run = 0;
+  for (let i = 0; i < L.pts.length - 1; i++) {
+    const a = L.pts[i], b = L.pts[i + 1];
+    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+    if (segLen < 8) { run += segLen; continue; }
+    const ang = Math.atan2(b.z - a.z, b.x - a.x);
+    const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
+    for (let k = Math.max(1, Math.ceil(run / 85)); k * 85 <= run + segLen; k++) {
+      const t = (k * 85 - run) / segLen;
+      const side = k % 2 ? 1 : -1;
+      const px = lerp(a.x, b.x, t) + nx * side * (half + 2.1);
+      const pz = lerp(a.z, b.z, t) + nz * side * (half + 2.1);
+      if (!inCore(px, pz) || inClearRect(px, pz)) continue;
+      if (hash01(px + 4.4, pz - 7.7) > 0.45) continue;
+      const nr = nearestRoad(px, pz, 30);
+      if (!nr || nr.edge < 0.35 || nr.edge > 2.95) continue;   /* sidewalk band only */
+      if (obbHit(px, pz, 1.4, 1.4, ang, 0.05)) continue;
+      let clash = false;
+      for (const s of kioskSpots) if (Math.hypot(s.x - px, s.z - pz) < 14) { clash = true; break; }
+      if (!clash) for (const s of lifeSpots) if (Math.hypot(s.x - px, s.z - pz) < 34) { clash = true; break; }
+      if (clash) continue;
+      const r = hash01(px - 3.3, pz + 8.8);
+      let type = r < 0.3 ? 'cart' : r < 0.5 ? 'stall' : r < 0.76 ? 'cafe' : 'kids';
+      if (LIFE_TYPES[type] >= LIFE_CAP[type]) type = LIFE_TYPES.cart < LIFE_CAP.cart ? 'cart' : null;
+      if (!type) continue;
+      LIFE_TYPES[type]++;
+      lifeSpots.push({ x: px, z: pz });
+      /* props face the street: their local +z runs along it, their front
+         (the side the vendor stands on) is the road side */
+      const rx = -nx * side, rz = -nz * side;
+      if (type === 'cart') propCart(px, pz, ang, rx, rz);
+      else if (type === 'stall') propStall(px, pz, ang, rx, rz);
+      else if (type === 'cafe') propCafe(px, pz, ang);
+      else propKids(px, pz, ang);
+    }
+    run += segLen;
+  }
+}
+scene.add(new THREE.Mesh(toGeom(B_life), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })));
+
+/* The ball each group of kids kicks back and forth. One InstancedMesh, so
+   the whole city's balls cost one draw call; a parabolic arc between two of
+   the kids reads as play from any distance. */
+const ballMesh = new THREE.InstancedMesh(
+  new THREE.SphereGeometry(0.11, 8, 6),
+  new THREE.MeshStandardMaterial({ color: 0xf0ece0, roughness: 0.7 }),
+  Math.max(1, ballSpots.length)
+);
+ballMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+ballMesh.frustumCulled = false;
+ballMesh.visible = ballSpots.length > 0;
+if (ballSpots.length) scene.add(ballMesh);
+function updateBalls(t) {
+  for (let i = 0; i < ballSpots.length; i++) {
+    const s = ballSpots[i];
+    const u = (Math.sin(t * 1.15 + s.phase) + 1) / 2;      /* 0..1 and back */
+    const x = lerp(s.a.x, s.b.x, u), z = lerp(s.a.z, s.b.z, u);
+    const hop = Math.sin(u * Math.PI) * 0.75;              /* arc mid-flight */
+    dummy.position.set(x, SIDEWALK_Y + 0.14 + hop, z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    ballMesh.setMatrixAt(i, dummy.matrix);
+  }
+  ballMesh.instanceMatrix.needsUpdate = true;
+}
+
+/* --- 5. the wire tangle: overhead cables over every main street --------- */
+/* 2026-12-18 — was two named streets; now every street w >= 12 in the core,
+   widest first, capped at 720 poles so the triangle budget holds on a
+   phone. Same construction as before: a pole per side with a crossarm and
+   two sagging wires between neighbours. */
+function addCableLine(L, budget) {
+  const half = L.w / 2;
+  const sidePoles = { '1': [], '-1': [] };
+  let poles = 0;
+  for (let i = 0; i < L.pts.length - 1; i++) {
+    const a = L.pts[i], b = L.pts[i + 1];
+    const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+    if (segLen < 4) continue;
+    const ang = Math.atan2(b.z - a.z, b.x - a.x);
+    const nx = -(b.z - a.z) / segLen, nz = (b.x - a.x) / segLen;
+    const n = Math.max(1, Math.floor(segLen / 40));
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n;
+      const px = lerp(a.x, b.x, t), pz = lerp(a.z, b.z, t);
+      if (!inCore(px, pz)) continue;
+      for (const side of [1, -1]) {
+        if (poles >= budget) return poles;
+        const x = px + nx * side * (half + 1.6), z = pz + nz * side * (half + 1.6);
+        addUPole(x, z, 6.5);
+        addBox(B_upole, x, z, 0.14, 0.14, 1.7, ang, 6.35, DUMMY_COL);
+        sidePoles[String(side)].push({ x, z });
+        poles++;
       }
     }
   }
+  for (const side of ['1', '-1']) {
+    const arr = sidePoles[side];
+    for (let i = 0; i < arr.length - 1; i++) {
+      const p0 = arr[i], p1 = arr[i + 1];
+      const d = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+      if (d > 60 || d < 5) continue;   /* skip gaps between polylines */
+      const px = -(p1.z - p0.z) / d, pz = (p1.x - p0.x) / d;
+      for (const off of [-0.7, 0.7]) {
+        const mx = (p0.x + p1.x) / 2 + px * off, mz = (p0.z + p1.z) / 2 + pz * off;
+        cablePts.push(p0.x + px * off, 6.5, p0.z + pz * off, mx, 6.1, mz);
+        cablePts.push(mx, 6.1, mz, p1.x + px * off, 6.5, p1.z + pz * off);
+      }
+    }
+  }
+  return poles;
 }
-addCableStreet('شارع محب');
-addCableStreet('شارع شكري القوتلي (شارع مدرسة التجارة)');
+{
+  const cand = LINES.filter((L) => L.w >= 12 && L.pts.some((p) => inCore(p.x, p.z)));
+  cand.sort((a, b) => b.w - a.w);
+  let used = 0;
+  for (const L of cand) {
+    if (used >= 720) break;
+    used += addCableLine(L, 720 - used);
+  }
+}
+
+/* the pole line and the wires themselves: one mesh each, built once the runs
+   above are known (same materials as before, so the look is unchanged) */
 scene.add(new THREE.Mesh(toGeom(B_upole), new THREE.MeshStandardMaterial({ color: 0x3a3230, roughness: 0.8 })));
 if (cablePts.length) {
   const cableGeo = new THREE.BufferGeometry();
@@ -2498,6 +2993,25 @@ function paintGarage() {
       pl.appendChild(b);
     }
   }
+  /* 2026-12-18 — upgrades list (built the same way as paints/vehicles). */
+  const ul = $('upgrade-list');
+  if (ul) {
+    ul.innerHTML = '';
+    for (const k of ['seats', 'meter', 'rep', 'horn']) {
+      const u = UPGRADES[k];
+      const lv = upLevel(k);
+      const max = u.prices.length;
+      const price = upPrice(k);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'gitem up' + (lv >= max ? ' on' : '');
+      b.innerHTML = '<span class="gname">' + u.name + ' <b class="ulv">' + lv + '/' + max + '</b></span>' +
+        '<span class="gdesc">' + u.desc + '</span>' +
+        '<span class="gprice">' + (price === null ? 'خالص ✓' : price + ' ج') + '</span>';
+      b.addEventListener('click', () => buyUpgrade(k));
+      ul.appendChild(b);
+    }
+  }
   const vl = $('vehicle-list');
   if (vl) {
     vl.innerHTML = '';
@@ -2542,6 +3056,25 @@ function buyPaint(id) {
   savePlayer();
   applyPaint();
   paintGarage();
+}
+/* 2026-12-18 — buy the next level of an upgrade (wallet money only). */
+function buyUpgrade(id) {
+  const u = UPGRADES[id];
+  if (!u) return;
+  const lv = upLevel(id);
+  const price = upPrice(id);
+  if (price === null) { garageMsg(u.name + ' على أعلى مستوى.', false); return; }
+  if (PLAYER.wallet < price) {
+    garageMsg('مش معاك فلوس كفاية — ' + u.name + ' المستوى الجديد بـ ' + price + ' ج ومعاك ' + PLAYER.wallet + ' ج. كمّل شيفتات!', true);
+    blip(180);
+    return;
+  }
+  PLAYER.wallet -= price;
+  PLAYER.upgrades[id] = lv + 1;
+  savePlayer();
+  paintGarage();
+  garageMsg('اترقّى: ' + u.name + ' بقى مستوى ' + (lv + 1) + '/' + u.prices.length + ' — خدت ' + price + ' ج من المحفظة.', false);
+  sfxJingle();
 }
 function buyVehicle(id) {
   const v = VEHICLES[id];
@@ -4624,7 +5157,9 @@ function finishFare() {
   if (game.state !== 'dropoff') return;
   game.state = 'done';
   const left = game.timeLeft;
-  const base = 9 + Math.round((game.tripDist || 0) * 0.02);
+  /* 2026-12-18 — the عداد upgrade adds a flat +2 ج per level to the meter
+     fare (the tip/smooth/stunt lines are untouched). */
+  const base = 9 + Math.round((game.tripDist || 0) * 0.02) + 2 * upLevel('meter');
   /* Rush hour pays bigger tips. The tip is the time bonus: full tip when
      more than 40% of the timer is left, half tip otherwise. Phase 6: a
      hurried passenger adds +6 on top. */
@@ -4635,7 +5170,9 @@ function finishFare() {
   /* 2026-12-18 — smooth-driving tip: the passenger pays up to 8 ج for a
      ride he did not have to brace for (see comfortTick). Replaces the old
      flat +2 clean-driving bonus. */
-  const smooth = Math.round((game.comfort === undefined ? 0.7 : game.comfort) * 8);
+  /* 2026-12-18 — the مقاعد upgrade lifts the smooth-driving tip ceiling
+     (8 → 10/12/14 ج) without touching how comfort is earned. */
+  const smooth = Math.round((game.comfort === undefined ? 0.7 : game.comfort) * (8 + 2 * upLevel('seats')));
   /* Stunt bonus (jump + drift, capped at STUNT_CAP per trip — see awardStunt). */
   const stunt = game.stunt || 0;
   const total = base + tip + smooth + stunt;
@@ -4794,6 +5331,136 @@ function checkHits(dt) {
   }
 }
 
+/* ------------------------------------------------------------------ rival tuk-tuk (2026-12-18)
+   A second driver works the same streets. Every waiting passenger has a
+   clock: once he has stood there longer than the rival's patience, the
+   green tuk-tuk (tuk2 — the same model the garage sells, so no new geometry)
+   shows up ~110 m down the street, drives to him and takes the fare. The
+   player loses that passenger and a fresh one appears somewhere else, so
+   dawdling has a price even when nobody is chasing him.
+   Patience is the progression lever: 40 s base, +8 s per سمعة level, and
+   the difficulty shifts it. If the player is driving the green tuk himself
+   the rival stays home (one tuk per colour).
+   Nothing here touches the player's physics: the rival drives in a straight
+   line along the street it spawned on, ignores the road-graph and the
+   collision system entirely, and only reads/writes game.waiting. */
+const RIVAL_SPEED = 11;
+const rival = { on: false, phase: 'idle', t: 0, w: null, x: 0, z: 0, ang: 0, dx: 0, dz: 0, wheelSpin: 0, stolen: 0 };
+const rivalAge = new Map();          /* waiting-spot object -> seconds waited */
+const rivalWheels = (() => {
+  const p = vehParts(tuk2);
+  return ['F', 'L', 'R', 'FL', 'FR', 'RL', 'RR'].map((k) => p.wheels[k]).filter(Boolean);
+})();
+function rivalPatience() {
+  const d = SET.difficulty === 'hard' ? -8 : SET.difficulty === 'easy' ? 8 : 0;
+  return 40 + upLevel('rep') * 8 + d;
+}
+function rivalAllowed() { return PLAYER.activeVehicle !== 'tuk2' && (SET.mode === 'fare' || SET.mode === 'rush'); }
+function hideRival() {
+  rival.on = false; rival.phase = 'idle'; rival.w = null;
+  if (PLAYER.activeVehicle !== 'tuk2') tuk2.visible = false;
+  updateTask();
+}
+function startRival(w) {
+  /* the waiting spot came from lineAt(li, d), so w.ang is the exact heading
+     of the street it stands on — use it when present, otherwise the nearest
+     road segment. (A crossing street's normal used to send the rival off at
+     right angles, which is why he could miss a passenger on a bend.) */
+  let dx, dz;
+  if (typeof w.ang === 'number') {
+    dx = Math.sin(w.ang); dz = Math.cos(w.ang);
+  } else {
+    const nr = nearestRoad(w.x, w.z, 60);
+    if (!nr || !nr.seg) return;
+    const sgm = nr.seg;
+    const len = Math.hypot(sgm.x2 - sgm.x1, sgm.z2 - sgm.z1) || 1;
+    dx = (sgm.x2 - sgm.x1) / len; dz = (sgm.z2 - sgm.z1) / len;
+  }
+  /* approach from whichever end is further from the player, so the rival
+     does not materialise in front of him */
+  const ax = w.x + dx * 110, az = w.z + dz * 110;
+  const bx = w.x - dx * 110, bz = w.z - dz * 110;
+  if (Math.hypot(bx - player.x, bz - player.z) > Math.hypot(ax - player.x, az - player.z)) {
+    rival.x = bx; rival.z = bz;
+  } else { rival.x = ax; rival.z = az; dx = -dx; dz = -dz; }
+  rival.dx = dx; rival.dz = dz;
+  rival.ang = Math.atan2(dx, dz);
+  rival.w = w; rival.on = true; rival.phase = 'drive'; rival.t = 0;
+  tuk2.position.set(rival.x, 0, rival.z);
+  tuk2.rotation.y = rival.ang;
+  tuk2.visible = true;
+  toast('توكتوك تاني بيروح على الراكب! بسرعة', 'bad');
+  updateTask();
+}
+function stealFare() {
+  const w = rival.w;
+  const i = w ? game.waiting.indexOf(w) : -1;
+  if (i >= 0) {
+    game.waiting.splice(i, 1);
+    rivalAge.delete(w);
+    syncWaitingMarkers();
+    refillWaiting();
+    toast('توكتوك تاني خطف الراكب!', 'bad');
+    rival.stolen++;
+    sfxCancel();
+  }
+  rival.w = null;
+  rival.phase = 'leave'; rival.t = 2.6;
+  updateTask();
+}
+function updateRival(dt) {
+  if (!rivalAllowed()) { if (rival.on) hideRival(); return; }
+  /* forget ages of passengers that are gone (picked up or stolen) */
+  if (rivalAge.size) for (const [w] of rivalAge) if (game.waiting.indexOf(w) < 0) rivalAge.delete(w);
+  if (game.state === 'pickup') {
+    for (const w of game.waiting) rivalAge.set(w, (rivalAge.get(w) || 0) + dt);
+  }
+  if (!rival.on) {
+    if (game.state !== 'pickup' || !game.waiting.length) return;
+    const pat = rivalPatience();
+    const near = nearestWaiting();
+    let target = null, bestAge = 0;
+    for (const w of game.waiting) {
+      const age = rivalAge.get(w) || 0;
+      if (age < pat) continue;
+      /* the passenger the player is already driving at is spared a little
+         longer, so the rival punishes standing still, not a long approach */
+      if (near && w === near.w && age < pat * 1.6) continue;
+      if (age > bestAge) { bestAge = age; target = w; }
+    }
+    if (target) startRival(target);
+    return;
+  }
+  if (rival.phase === 'drive') {
+    const w = rival.w;
+    const d = w ? Math.hypot(w.x - rival.x, w.z - rival.z) : 0;
+    if (d < 9) { rival.phase = 'steal'; rival.t = 0.9; }
+    else {
+      rival.x += rival.dx * RIVAL_SPEED * dt;
+      rival.z += rival.dz * RIVAL_SPEED * dt;
+      rival.ang = Math.atan2(rival.dx, rival.dz);
+      rival.t += dt;
+      if (rival.t > 22) { hideRival(); return; }   /* never reached him (a gap in the map) */
+    }
+  } else if (rival.phase === 'steal') {
+    rival.t -= dt;
+    if (rival.t <= 0) stealFare();
+  } else if (rival.phase === 'leave') {
+    rival.t -= dt;
+    rival.x += rival.dx * RIVAL_SPEED * dt;
+    rival.z += rival.dz * RIVAL_SPEED * dt;
+    if (rival.t <= 0) { hideRival(); return; }
+  }
+  rival.wheelSpin += RIVAL_SPEED * dt * 2.6;
+  for (const wh of rivalWheels) wh.rotation.x = rival.wheelSpin;
+  tuk2.position.set(rival.x, 0, rival.z);
+  tuk2.rotation.y = rival.ang;
+  tuk2.visible = true;
+}
+/* The task line warns while the rival is on his way (both the fare-mode
+   branches of updateTask/updateHUD read this). */
+function rivalWarn() { return rival.on ? ' — في توكتوك تاني بيروحله!' : ''; }
+
 /* ------------------------------------------------------------------ hud */
 let hudT = 0;
 const elMoney = $('money'), elFares = $('fares'), elTask = $('taskline'),
@@ -4813,8 +5480,8 @@ function updateTask() {
   }
   else if (game.state === 'chase') elTask.textContent = 'اهرب من المرور! صمدت ' + Math.ceil(game.chaseT || 0) + ' / ' + CHASE_SURVIVE + ' ث';
   else if (game.state === 'pickup') elTask.textContent = game.waiting.length > 1
-    ? game.waiting.length + ' ركاب مستنيين — اختار أقرب واحد' + (SET.mode === 'rush' ? ' — زحمة!' : '')
-    : (SET.mode === 'rush' ? 'روح ناحية الراكب — زحمة!' : 'روح ناحية الراكب');
+    ? game.waiting.length + ' ركاب مستنيين — اختار أقرب واحد' + (SET.mode === 'rush' ? ' — زحمة!' : '') + rivalWarn()
+    : (SET.mode === 'rush' ? 'روح ناحية الراكب — زحمة!' : 'روح ناحية الراكب') + rivalWarn();
   else if (game.state === 'dropoff') {
     /* Phase 6 — the mood rides along on the task line, so a hurried
        passenger's pressure stays visible for the whole trip. */
@@ -4923,8 +5590,8 @@ function updateHUD(dt) {
   if (game.state === 'pickup') {
     const n = nearestWaiting();
     elTask.textContent = game.waiting.length > 1
-      ? game.waiting.length + ' ركاب مستنيين — أقرب واحد على بُعد ' + (n ? Math.round(n.d) : '…') + ' م' + (SET.mode === 'rush' ? ' — زحمة!' : '')
-      : (SET.mode === 'rush' ? 'روح ناحية الراكب — زحمة!' : 'روح ناحية الراكب');
+      ? game.waiting.length + ' ركاب مستنيين — أقرب واحد على بُعد ' + (n ? Math.round(n.d) : '…') + ' م' + (SET.mode === 'rush' ? ' — زحمة!' : '') + rivalWarn()
+      : (SET.mode === 'rush' ? 'روح ناحية الراكب — زحمة!' : 'روح ناحية الراكب') + rivalWarn();
   }
   /* N1 — tour task line, live: current stop + progress + distance to the
      drive-to point (game.tx/tz, the nearest road point to the landmark). */
@@ -5004,6 +5671,9 @@ if (typeof POIS !== 'undefined') {
    (0.015–0.065 × SET.engineVol) and SET.sound still mutes it. */
 let actx = null, engOsc = null, engLfo = null, engNoise = null, engPutt = null, engChug = null, engGain = null, engFilter = null;
 let _engNoiseBuf = null;
+/* 2026-12-18 — skid voice + street bed (see ensureAudio/updateAudio). */
+let skidSrc = null, skidFilter = null, skidGain = null;
+let ambSrc = null, ambGain = null, murSrc = null, murGain = null, _ambBuf = null;
 function ensureAudio() {
   if (actx) return;
   /* Task 6 — the context is shared by the engine AND the effects: it is
@@ -5031,6 +5701,35 @@ function ensureAudio() {
     engOsc.connect(engPutt); engPutt.connect(engFilter);
     engFilter.connect(engGain); engGain.connect(actx.destination);
     engOsc.start(); engLfo.start(); engNoise.start();
+    /* 2026-12-18 — tyres: one band-passed noise voice shared by the drift
+       slide and the hard-brake squeal (so they never stack), silent until
+       updateAudio raises it. */
+    _ambBuf = actx.createBuffer(1, Math.floor(actx.sampleRate * 2), actx.sampleRate);
+    const ad = _ambBuf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < ad.length; i++) { const wn = Math.random() * 2 - 1; last = (last + 0.02 * wn) / 1.02; ad[i] = last * 3.2; }
+    skidSrc = actx.createBufferSource(); skidSrc.buffer = _ambBuf; skidSrc.loop = true;
+    skidFilter = actx.createBiquadFilter(); skidFilter.type = 'bandpass';
+    skidFilter.frequency.value = 1900; skidFilter.Q.value = 1.4;
+    skidGain = actx.createGain(); skidGain.gain.value = 0;
+    skidSrc.connect(skidFilter); skidFilter.connect(skidGain); skidGain.connect(actx.destination);
+    skidSrc.start();
+    /* 2026-12-18 — street bed: a low rumble (slow brown noise through a
+       lowpass) plus a mid murmur (white noise, band-passed, slowly
+       breathing). Both very quiet and both under SET.sound × SET.ambVol. */
+    ambSrc = actx.createBufferSource(); ambSrc.buffer = _ambBuf; ambSrc.loop = true; ambSrc.playbackRate.value = 0.5;
+    const alow = actx.createBiquadFilter(); alow.type = 'lowpass'; alow.frequency.value = 240;
+    ambGain = actx.createGain(); ambGain.gain.value = 0;
+    ambSrc.connect(alow); alow.connect(ambGain); ambGain.connect(actx.destination);
+    ambSrc.start();
+    murSrc = actx.createBufferSource(); murSrc.buffer = _engNoiseBuf; murSrc.loop = true; murSrc.playbackRate.value = 0.7;
+    const mbp = actx.createBiquadFilter(); mbp.type = 'bandpass'; mbp.frequency.value = 520; mbp.Q.value = 0.6;
+    murGain = actx.createGain(); murGain.gain.value = 0;
+    const mlfo = actx.createOscillator(); mlfo.type = 'sine'; mlfo.frequency.value = 0.13;
+    const mlfoG = actx.createGain(); mlfoG.gain.value = 0.004;
+    mlfo.connect(mlfoG); mlfoG.connect(murGain.gain);
+    murSrc.connect(mbp); mbp.connect(murGain); murGain.connect(actx.destination);
+    murSrc.start(); mlfo.start();
   } catch (e) { actx = null; }
 }
 function updateAudio() {
@@ -5042,6 +5741,22 @@ function updateAudio() {
   engOsc.frequency.value = 28 + sp * 32;          /* 28–60 Hz base */
   engLfo.frequency.value = 5 + sp * 14;           /* 5–19 Hz putt rate */
   engFilter.frequency.value = 180 + sp * 220;     /* 180–400 Hz, rolled off */
+  /* 2026-12-18 — tyres: the drift slide and a hard brake at speed share the
+     one noise voice. The gain is smoothed per frame so it fades in and out
+     instead of clicking, and SET.sfx gates it like every other effect. */
+  const spAbs = Math.abs(player.speed);
+  const sliding = driftHeld && spAbs > DRIFT_MIN_SPEED && running && !paused;
+  const squeal = keys.brake && spAbs > 9 && running && !paused;
+  const skidTarget = (SET.sfx && (sliding || squeal))
+    ? clamp((sliding ? 0.075 : 0.04) * sfxMaster(), 0, 0.09) : 0;
+  skidGain.gain.value += (skidTarget - skidGain.gain.value) * 0.18;
+  skidFilter.frequency.value = sliding ? 1750 : 2400;
+  /* 2026-12-18 — the street bed follows the master sound switch and its own
+     slider, and only runs while the game is actually running. */
+  const ambOn = SET.sound && running && !paused;
+  const av = ambOn ? clamp(SET.ambVol, 0, 1) : 0;
+  ambGain.gain.value = 0.022 * av;
+  murGain.gain.value = 0.012 * av;
 }
 function blip(freq) {
   /* Phase 6 — blips are effects (SET.sfx), not the engine (SET.sound). */
@@ -5234,9 +5949,11 @@ document.addEventListener('click', (e) => {
 /* Horn scares nearby pedestrians off the road (Phase 2): they step further
    sideways and hurry for a moment, then drift back. Runs even with sound off. */
 function scarePeds() {
+  /* 2026-12-18 — the كلاكس upgrade widens the scare radius (15 → 19/23 m). */
+  const rad = 15 + 4 * upLevel('horn');
   for (const p of peds) {
     if (p.x === undefined) continue;
-    if (Math.hypot(p.x - player.x, p.z - player.z) < 15) {
+    if (Math.hypot(p.x - player.x, p.z - player.z) < rad) {
       p.flee = Math.min((p.flee || 0) + 3.5, 6);
       p.fleeT = 1.4;
     }
@@ -5289,6 +6006,58 @@ if (_db) {
    horn, every ~18–40 s while driving. Same oscillator trick as the horn,
    quieter (0.025) and detuned, so it reads as "somewhere down the street".
    A market murmur would need audio files — skipped deliberately. */
+/* 2026-12-18 — one more procedural voice for the street bed: a cart rattle,
+   a distant call, a metal clank. Each is a couple of enveloped noise/
+   oscillator bursts, quiet on purpose (they sit under the engine), gated by
+   SET.sound and scaled by SET.ambVol. updateAmbience fires one every 9-23 s. */
+function ambBurst(o) {
+  if (!SET.sound || !actx) return;
+  const t0 = actx.currentTime + (o.at || 0);
+  const dur = o.dur || 0.08;
+  const src = actx.createBufferSource(); src.buffer = _engNoiseBuf; src.loop = true;
+  const f = actx.createBiquadFilter(); f.type = o.ftype || 'bandpass';
+  f.frequency.value = o.freq || 900; f.Q.value = o.q || 1.2;
+  const g = actx.createGain();
+  const peak = (o.vol || 0.05) * clamp(SET.ambVol, 0, 1);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(f); f.connect(g); g.connect(actx.destination);
+  src.start(t0); src.stop(t0 + dur + 0.05);
+}
+function ambCart() {          /* a hand cart over cobbles: 5 quick rattles */
+  for (let i = 0; i < 5; i++) ambBurst({ at: i * 0.11 + Math.random() * 0.03, dur: 0.07, freq: 780 + Math.random() * 400, q: 1.6, vol: 0.045 });
+}
+function ambVoice() {         /* somebody calling down the street */
+  if (!SET.sound || !actx) return;
+  const t = actx.currentTime;
+  for (const [at, f0, f1] of [[0, 240, 210], [0.34, 215, 190]]) {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(f0, t + at);
+    o.frequency.exponentialRampToValueAtTime(f1, t + at + 0.3);
+    g.gain.setValueAtTime(0.0001, t + at);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.03 * clamp(SET.ambVol, 0, 1)), t + at + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.34);
+    o.connect(g); g.connect(actx.destination);
+    o.start(t + at); o.stop(t + at + 0.38);
+  }
+}
+function ambClank() {         /* a workshop gate / a metal tray */
+  ambBurst({ dur: 0.22, ftype: 'highpass', freq: 2200, q: 0.8, vol: 0.035 });
+  ambBurst({ at: 0.05, dur: 0.3, freq: 1400, q: 3, vol: 0.025 });
+}
+let ambEventT = 6 + Math.random() * 8;
+function updateAmbience(dt) {
+  if (!actx || !SET.sound || !running || paused) return;
+  ambEventT -= dt;
+  if (ambEventT > 0) return;
+  ambEventT = 9 + Math.random() * 14;
+  const r = Math.random();
+  if (r < 0.4) ambCart();
+  else if (r < 0.75) ambVoice();
+  else ambClank();
+}
 let ambHornT = 14 + Math.random() * 10;
 function distantHorn() {
   if (!SET.sfx || !actx) return;
@@ -5306,7 +6075,7 @@ function distantHorn() {
 
 /* ------------------------------------------------------------------ dashboard */
 (function dashboard() {
-  const ids = ['camHeight', 'camDist', 'camFov', 'traffic', 'pedCount', 'peds', 'tod', 'sound', 'sfx', 'engineVol', 'sfxVol', 'fog', 'topSpeed', 'steering', 'musicVol', 'musicOn', 'quality', 'assist'];
+  const ids = ['camHeight', 'camDist', 'camFov', 'traffic', 'pedCount', 'peds', 'tod', 'sound', 'sfx', 'engineVol', 'sfxVol', 'ambVol', 'fog', 'topSpeed', 'steering', 'musicVol', 'musicOn', 'quality', 'assist'];
   function paintDiff() {
     document.querySelectorAll('[data-diff]').forEach((b) => b.classList.toggle('on', b.dataset.diff === SET.difficulty));
   }
@@ -5358,7 +6127,7 @@ function distantHorn() {
       if (k === 'fog') applyFog();
       if (k === 'camFov') { camera.fov = SET.camFov; camera.updateProjectionMatrix(); }
       if (k === 'sound' && SET.sound) ensureAudio();
-      if (k === 'engineVol') updateAudio(); /* live: next frame applies it too */
+      if (k === 'engineVol' || k === 'ambVol') updateAudio(); /* live: next frame applies it too */
       if (k === 'musicVol' || k === 'musicOn') applyMusic();
       paint();
     });
@@ -5423,6 +6192,10 @@ function startGame() {
    set their own state — no fares, no timer, no shift end in those modes. */
 function startRun() {
   markPickup.visible = false; markDest.visible = false; hidePassenger();
+  /* 2026-12-18 — a fresh run forgets every passenger clock and sends the
+     rival home (see the rival section). */
+  rivalAge.clear();
+  hideRival();
   game.waiting = []; hideWaitingMarkers();
   if (SET.mode === 'free') {
     game.state = 'free'; game.tx = player.x; game.tz = player.z;
@@ -5510,6 +6283,8 @@ function frame(now) {
     updatePassengerAnim(dt);
     checkHits(dt);
     updateAudio();
+    updateAmbience(dt);
+    updateRival(dt);
     /* Phase 6 — distant street horn on a slow timer (effects-gated). */
     if (SET.sfx && actx) {
       ambHornT -= dt;
@@ -5526,6 +6301,7 @@ function frame(now) {
      plenty for a 126 px map and cuts its per-frame cost ~7x. mmTick was
      declared (unused) with the minimap code; now it drives the throttle. */
   if (!SET.mmCollapsed) { mmTick += dt; if (mmTick >= 0.12) { mmTick = 0; drawMinimap(now); } }
+  updateBalls(now / 1000);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -5620,6 +6396,54 @@ if (location.hash.indexOf('dev') >= 0) {
   window.__realTuk = realTuk; /* vehicles-real.js models */
   window.__realTaxi = realTaxi;
   window.__p4 = { bumps: bumpN, kiosks: kioskN, cableVerts: cablePts.length / 3, zoneAt, kioskSpots };
+  /* 2026-12-18 — pavement life / local flavour / progression / rival hooks
+     (test only). lifeSpots is what the prop test scans for road clearance. */
+  window.__life = {
+    spots: lifeSpots, counts: LIFE_TYPES, signs: signN, plates: plateN, ads: adN,
+    facades: wallFacades.length, balls: ballSpots.length,
+    nearRoad: nearestRoad, roadFree: roadFreeAt
+  };
+  window.__upgrades = { defs: UPGRADES, level: upLevel, price: upPrice, buy: buyUpgrade, max: U_MAX };
+  /* 2026-12-18 — deterministic simulation step (test only): the software
+     renderer in CI runs at well under 1 fps, so the probe advances the game
+     by hand instead of waiting on requestAnimationFrame. Same order as the
+     real frame loop. */
+  window.__step = (n, dt) => {
+    const d = dt || 1 / 60;
+    for (let i = 0; i < (n || 60); i++) {
+      updatePlayer(d);
+      updateTraffic(d);
+      updatePeds(d);
+      updatePolice(d);
+      updateFare(d);
+      updatePassengerAnim(d);
+      checkHits(d);
+      updateAudio();
+      updateAmbience(d);
+      updateRival(d);
+    }
+    return { state: game.state, speed: player.speed, x: player.x, z: player.z };
+  };
+  window.__signs = () => {
+    const g = B_shopSign;
+    const out = [];
+    for (let i = 0; i < g.pos.length && out.length < 24; i += 18) {   /* one vertex per quad */
+      out.push({ x: Math.round(g.pos[i] * 10) / 10, y: Math.round(g.pos[i + 1] * 100) / 100, z: Math.round(g.pos[i + 2] * 10) / 10 });
+    }
+    return { quads: g.pos.length / 18, sample: out };
+  };
+  window.__drift = () => ({ held: driftHeld, slide: player.slide });
+  window.__rival = {
+    state: () => ({ on: rival.on, phase: rival.phase, x: rival.x, z: rival.z, t: rival.t, w: rival.w, stolen: rival.stolen }),
+    age: () => { const o = {}; for (const [w, a] of rivalAge) o[Math.round(w.x) + ',' + Math.round(w.z)] = Math.round(a * 10) / 10; return o; },
+    patience: rivalPatience, start: startRival, hide: hideRival, tuk: tuk2
+  };
+  window.__amb = () => (!actx ? null : {
+    amb: Math.round(ambGain.gain.value * 10000) / 10000,
+    murmur: Math.round(murGain.gain.value * 10000) / 10000,
+    skid: Math.round(skidGain.gain.value * 10000) / 10000,
+    vol: SET.ambVol, on: SET.sound, events: () => ambEventT
+  });
   window.__bld = { junc: () => juncN, rej: () => wRej, wall: () => wallN, back: () => backN, placed: () => placed.length, obbs: () => obbs.length, obbList: obbs, footprints: () => (typeof FOOTPRINTS !== 'undefined' ? FOOTPRINTS.length : 0), fpPlaced: () => fpPlaced, wings: () => wingN, setbacks: () => setbackN };
 }
 
