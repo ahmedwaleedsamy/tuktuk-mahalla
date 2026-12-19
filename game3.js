@@ -1193,18 +1193,22 @@ const FOG_SAFE = 560;          /* > the furthest fog far plane (day 500 m) */
    splitting them would only add objects. */
 function addMerged(B, mat) {
   const g = toGeom(B);
-  scene.add(new THREE.Mesh(g, mat));
+  const mesh = new THREE.Mesh(g, mat);
+  scene.add(mesh);
+  return mesh;
 }
 const CHUNK_PENDING = [];
 /* Register a finished buffer for chunking. The split itself runs once, in
    flushChunks() at the end of the build, because a few landmark props are
    added to the palm and trunk buffers long after the lamp section. */
 function addChunked(B, mat, maxDist, opts) {
-  const o = opts || {};
-  const group = o.group ? new THREE.Group() : null;
-  if (group) { group.name = o.name || 'chunked'; scene.add(group); }
-  CHUNK_PENDING.push({ B, mat, maxDist: maxDist || FOG_SAFE, group, keep: !!o.keep, cell: o.cell || CHUNK_SIZE });
-  return group;
+  /* 2026-12-19 (revert) — the cell split shipped a few hours ago shattered
+     the facades on screen: each cell's buffer checked out in data (every
+     quad still four tight vertices, every triangle short) yet the buildings
+     rendered as long slivers with holes. Until that is redone properly the
+     city goes back to one merged mesh per material. The rest of the perf
+     pass (DPR cap, live quality levels) is untouched. */
+  return addMerged(B, mat);
 }
 function flushChunks() {
   for (let i = 0; i < CHUNK_PENDING.length; i++) buildChunks(CHUNK_PENDING[i]);
