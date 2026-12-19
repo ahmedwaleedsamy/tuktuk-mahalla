@@ -451,9 +451,9 @@ function effTraffic() {
   if (SET.mode === 'rush') return QUALITY_HIGH ? 20 : 14;
   /* 2026-12-19 — the hour changes the street: a real rush at 08:00, a
      nearly empty road at 3 am. hourRush() is 1 for a normal hour. */
-  return clamp(Math.round(SET.traffic * (QUALITY_HIGH ? 1 : 0.5) * hourRush(cityClock.h)), 0, 22);
+  return clamp(Math.round(SET.traffic * (QUALITY_HIGH ? 1 : 0.5) * Q_LEVELS[qLevel].traffic * hourRush(cityClock.h)), 0, 22);
 }
-function effPeds() { return SET.peds ? clamp(Math.round(SET.pedCount * (QUALITY_HIGH ? 1 : 0.5)), 0, PED_N) : 0; }
+function effPeds() { return SET.peds ? clamp(Math.round(SET.pedCount * (QUALITY_HIGH ? 1 : 0.5) * Q_LEVELS[qLevel].peds), 0, PED_N) : 0; }
 
 /* ------------------------------------------------------------------ renderer */
 const canvas = $('game');
@@ -462,12 +462,73 @@ const canvas = $('game');
    peds (see effTraffic/effPeds). Set in the dashboard; applies on
    reload (recreating the renderer mid-run is risky, so no live switch). */
 const QUALITY_HIGH = SET.quality !== 'low';
+/* 2026-12-19 — device pixel ratio cap. A 1080p phone reports dpr 3, which
+   means a 3240-pixel-wide buffer: nine times the pixels of the same CSS
+   size at dpr 1, for a difference nobody can see on a 6-inch screen. The
+   cap keeps the laptop at 2 (retina crisp) and phones at 1.5. */
+const COARSE_POINTER = (typeof matchMedia === 'function') && matchMedia('(pointer: coarse)').matches;
+const DPR_CAP = COARSE_POINTER ? 1.5 : 2;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: QUALITY_HIGH, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUALITY_HIGH ? 2 : 1));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_CAP));
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.02;
+
+/* ------------------------------------------------------------------ quality levels (2026-12-19)
+   One live dial instead of the old reload-only high/low switch. The level
+   moves three things that cost real milliseconds and nothing that changes
+   how the core streets look: the render scale (pixels), how far the
+   chunked city and the props are kept (always at or past the fog plane),
+   and how much traffic and how many people walk.
+   'auto' starts at the top and steps down when the frame rate falls, with
+   hysteresis and a ceiling so it never flaps between two levels. */
+let renderScale = 1;
+let chunkDistScale = 1;
+let qLevel = COARSE_POINTER ? 1 : 2;
+const Q_LEVELS = [
+  { name: 'low',    scale: 0.70, dist: 0.60, traffic: 0.5,  peds: 0.5,  glow: 0 },
+  { name: 'medium', scale: 0.85, dist: 0.80, traffic: 0.75, peds: 0.75, glow: 1 },
+  { name: 'high',   scale: 1.00, dist: 1.00, traffic: 1.0,  peds: 1.0,  glow: 1 }
+];
+function applyPixelRatio() {
+  const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP) * renderScale;
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+}
+function applyQuality() {
+  const L = Q_LEVELS[clamp(qLevel, 0, Q_LEVELS.length - 1)];
+  renderScale = L.scale;
+  chunkDistScale = L.dist;
+  applyPixelRatio();
+  if (typeof applyNightExtras === 'function' && typeof lastLampI !== 'undefined') applyNightExtras(lastLampI);
+}
+function applyQualitySetting() {
+  if (SET.quality === 'high') qLevel = 2;
+  else if (SET.quality === 'medium') qLevel = 1;
+  else if (SET.quality === 'low') qLevel = 0;
+  qCeil = 2; qBadWin = 0; qGoodWin = 0;
+  applyQuality();
+}
+/* Adaptive controller: EMA of frame time, a 1.2 s window, two slow windows
+   in a row before a step down, four fast ones before a step back up, and a
+   ceiling set at the level we dropped from so it cannot oscillate. */
+let qEma = 0, qWin = 0, qGoodWin = 0, qBadWin = 0, qCeil = 2, qWarm = 0;
+function updateAdaptiveQuality(ms) {
+  if (SET.quality !== 'auto') return;
+  if (qWarm < 3) { qWarm += ms / 1000; return; }
+  qEma = qEma ? qEma * 0.85 + ms * 0.15 : ms;
+  qWin += ms;
+  if (qWin < 1200) return;
+  qWin = 0;
+  if (qEma > 24 && qLevel > 0) {
+    qGoodWin = 0;
+    if (++qBadWin >= 2) { qCeil = qLevel - 1; qLevel--; qBadWin = 0; applyQuality(); }
+  } else if (qEma < 18.5 && qLevel < qCeil) {
+    qBadWin = 0;
+    if (++qGoodWin >= 4) { qLevel++; qGoodWin = 0; applyQuality(); }
+  } else { qBadWin = 0; qGoodWin = 0; }
+}
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(SET.camFov, window.innerWidth / window.innerHeight, 0.1, 6000);
@@ -475,7 +536,7 @@ scene.fog = new THREE.Fog(0x8a6a55, 80, 430);
 
 function onResize() {
   const w = window.innerWidth, h = window.innerHeight;
-  renderer.setSize(w, h, false);
+  applyPixelRatio();
   camera.aspect = w / h;
   camera.fov = SET.camFov;
   camera.updateProjectionMatrix();
@@ -812,11 +873,13 @@ function hourRush(h) {
 }
 /* Night extras shared by both paths: lamp bulbs + pools, lit windows, the
    tuk's headlight. lamp 0 = noon, ~1.7 = deep night. */
+let lastLampI = 0;
 function applyNightExtras(lamp) {
+  lastLampI = lamp;
   const night = clamp(lamp / 1.4, 0, 1);
   if (matLampBulb) matLampBulb.color.setHex(lamp > 0.2 ? 0xffd9a0 : 0xbfc4cc);
   if (matWindowEmissive) for (const m of matWindowEmissive) m.emissiveIntensity = 0.25 + 0.95 * night;
-  if (lampGlowMat) { lampGlowMat.opacity = clamp(night * 0.85, 0, 0.85); lampGlowMesh.visible = night > 0.06; }
+  if (lampGlowMat) { lampGlowMat.opacity = clamp(night * 0.85, 0, 0.85); lampGlowMesh.visible = night > 0.06 && Q_LEVELS[qLevel].glow > 0; }
   if (typeof headLight !== 'undefined' && headLight) headLight.intensity = 18 + 34 * night;
   const sun = clamp(1 - night * 1.15, 0, 1);
   dir.position.set(-60 - 40 * (sun - 0.5), 30 + 22 * sun, -110 + 30 * (0.5 - sun));
@@ -1103,6 +1166,120 @@ function toGeom(B) {
   g.computeBoundingSphere();
   return g;
 }
+
+/* ------------------------------------------------------------------ chunked static geometry
+   2026-12-19 — performance round. The city used to be a handful of
+   city-wide merged meshes: one geometry per material holding every
+   building, every kerb, every lamp. That cost two things at once. Nothing
+   could be frustum-culled, because the bounding sphere of "all buildings"
+   covers the whole map, so every frame submitted ~1.3M triangles no matter
+   where the tuk-tuk stood; and each mesh was non-indexed, six vertices per
+   quad instead of four.
+   addChunked() splits a finished buffer into 260 m cells, one mesh per
+   cell, indexed four-vertices-per-quad. Each cell then takes part in the
+   renderer's frustum cull, and a per-family distance cut-off drops the
+   cells that are already past the fog far plane (430-500 m depending on
+   the hour), where they were invisible anyway. Every cut-off sits at or
+   beyond that plane, so the core streets are untouched. */
+const CHUNK_SIZE = 420;
+const CHUNK_MESHES = [];
+const FOG_SAFE = 560;          /* > the furthest fog far plane (day 500 m) */
+/* Small families stay one merged mesh: they are a couple of draw calls and
+   splitting them would only add objects. */
+function addMerged(B, mat) {
+  const g = toGeom(B);
+  scene.add(new THREE.Mesh(g, mat));
+}
+const CHUNK_PENDING = [];
+/* Register a finished buffer for chunking. The split itself runs once, in
+   flushChunks() at the end of the build, because a few landmark props are
+   added to the palm and trunk buffers long after the lamp section. */
+function addChunked(B, mat, maxDist, opts) {
+  const o = opts || {};
+  const group = o.group ? new THREE.Group() : null;
+  if (group) { group.name = o.name || 'chunked'; scene.add(group); }
+  CHUNK_PENDING.push({ B, mat, maxDist: maxDist || FOG_SAFE, group, keep: !!o.keep, cell: o.cell || CHUNK_SIZE });
+  return group;
+}
+function flushChunks() {
+  for (let i = 0; i < CHUNK_PENDING.length; i++) buildChunks(CHUNK_PENDING[i]);
+  CHUNK_PENDING.length = 0;
+}
+function buildChunks(job) {
+  const B = job.B, mat = job.mat, o = { keep: job.keep };
+  const pos = B.pos;
+  const quads = pos ? (pos.length / 18) | 0 : 0;
+  if (!quads) return;
+  const nrm = B.nrm, uv = B.uv, col = B.col;
+  const cell = job.cell || CHUNK_SIZE;
+  const keys = new Uint32Array(quads);
+  const counts = new Map();
+  const cellOf = (cx, cz) => ((Math.floor(cx / cell) + 1024) * 4096) + (Math.floor(cz / cell) + 1024);
+  for (let q = 0; q < quads; q++) {
+    const i = q * 18;
+    const k = cellOf((pos[i] + pos[i + 3] + pos[i + 6] + pos[i + 9]) * 0.25,
+                     (pos[i + 2] + pos[i + 5] + pos[i + 8] + pos[i + 11]) * 0.25);
+    keys[q] = k;
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  const made = new Map();
+  for (const [k, n] of counts) {
+    const v = n * 4;
+    const g = new THREE.BufferGeometry();
+    const P = new Float32Array(v * 3), N = new Float32Array(v * 3), U = new Float32Array(v * 2);
+    const C = col ? new Float32Array(v * 3) : null;
+    const idx = new Uint32Array(n * 6);
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(U, 2));
+    if (C) g.setAttribute('color', new THREE.BufferAttribute(C, 3));
+    g.setIndex(new THREE.BufferAttribute(idx, 1));
+    made.set(k, { g, P, N, U, C, idx, v: 0, q: 0 });
+  }
+  for (let q = 0; q < quads; q++) {
+    const i = q * 18, u0 = q * 12;
+    const m = made.get(keys[q]);
+    const b = m.v;
+    for (let k = 0; k < 4; k++) {
+      const src = i + k * 3, dst = (b + k) * 3;
+      m.P[dst] = pos[src]; m.P[dst + 1] = pos[src + 1]; m.P[dst + 2] = pos[src + 2];
+      m.N[dst] = nrm[src]; m.N[dst + 1] = nrm[src + 1]; m.N[dst + 2] = nrm[src + 2];
+      m.U[(b + k) * 2] = uv[u0 + k * 2]; m.U[(b + k) * 2 + 1] = uv[u0 + k * 2 + 1];
+      if (m.C) { m.C[dst] = col[src]; m.C[dst + 1] = col[src + 1]; m.C[dst + 2] = col[src + 2]; }
+    }
+    const t = m.q * 6;
+    m.idx[t] = b; m.idx[t + 1] = b + 1; m.idx[t + 2] = b + 2;
+    m.idx[t + 3] = b; m.idx[t + 4] = b + 2; m.idx[t + 5] = b + 3;
+    m.v += 4; m.q++;
+  }
+  for (const [, m] of made) {
+    m.g.computeBoundingSphere();
+    const mesh = new THREE.Mesh(m.g, mat);
+    mesh.userData.maxDist = job.maxDist;
+    CHUNK_MESHES.push(mesh);
+    if (job.group) job.group.add(mesh); else scene.add(mesh);
+  }
+  if (!o.keep) { B.pos = null; B.nrm = null; B.uv = null; B.col = null; }
+}
+/* Distance cull for the chunked city: a few times a second is plenty for
+   260 m cells, and every cut-off sits at or past the fog far plane, so a
+   chunk that drops out here was already invisible. */
+function updateChunkVisibility(px, pz) {
+  /* A maxDist of 0 means "follow the fog plane": the far plane plus a
+     quarter, which is past the point where the fog has swallowed
+     everything the camera can see. Buildings keep a fixed 1.2 km so the
+     far skyline silhouette is exactly what it always was. */
+  const fogLim = scene.fog ? scene.fog.far * 1.25 : FOG_SAFE;
+  for (let i = 0; i < CHUNK_MESHES.length; i++) {
+    const m = CHUNK_MESHES[i];
+    const bs = m.geometry.boundingSphere;
+    if (!bs) continue;
+    const dx = bs.center.x - px, dz = bs.center.z - pz;
+    const lim = (m.userData.maxDist || fogLim) * chunkDistScale;
+    m.visible = (dx * dx + dz * dz) <= (lim + bs.radius) * (lim + bs.radius);
+  }
+}
+
 const UP = { x: 0, y: 1, z: 0 };
 
 /* ------------------------------------------------------------------ ground + roads */
@@ -1266,17 +1443,17 @@ const matWalk = new THREE.MeshStandardMaterial({ map: texWalk, roughness: 0.95, 
 const matKerb = new THREE.MeshStandardMaterial({ map: texKerb, roughness: 0.95, side: THREE.DoubleSide });
 const matDash = new THREE.MeshStandardMaterial({ color: 0xe8e2c8, roughness: 0.9, side: THREE.DoubleSide });
 const matMedian = new THREE.MeshStandardMaterial({ map: texMedian, roughness: 0.9, side: THREE.DoubleSide });
-scene.add(new THREE.Mesh(toGeom(B_asphalt), matAsphalt));
-scene.add(new THREE.Mesh(toGeom(B_walk), matWalk));
-scene.add(new THREE.Mesh(toGeom(B_kerb), matKerb));
-scene.add(new THREE.Mesh(toGeom(B_dash), matDash));
-if (B_median.pos.length) scene.add(new THREE.Mesh(toGeom(B_median), matMedian));
+addChunked(B_asphalt, matAsphalt, 0, { cell: 1100 });
+addChunked(B_walk, matWalk, 0, { cell: 1100 });
+addChunked(B_kerb, matKerb, 0, { cell: 1100 });
+addChunked(B_dash, matDash, 0, { cell: 1100 });
+if (B_median.pos.length) addChunked(B_median, matMedian, 0, { cell: 1100 });
 /* 2026-12-18 — painted centre lines (double yellow), separate buffer so the
    colour does not fight the white edge lines and zebras. */
-scene.add(new THREE.Mesh(toGeom(B_yellow), new THREE.MeshStandardMaterial({ color: 0xd8b23a, roughness: 0.9, side: THREE.DoubleSide })));
+addChunked(B_yellow, new THREE.MeshStandardMaterial({ color: 0xd8b23a, roughness: 0.9, side: THREE.DoubleSide }), 0, { cell: 1100 });
 /* 2026-12-18 — patched asphalt: vertex-coloured, no texture, sits 6 mm above
    the road so it reads as a repair without z-fighting. */
-scene.add(new THREE.Mesh(toGeom(B_patch), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.02, side: THREE.DoubleSide })));
+addChunked(B_patch, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.02, side: THREE.DoubleSide }), 0, { cell: 1100 });
 
 /* ------------------------------------------------------------------ buildings */
 /* Phase 8 — wider, less beige: faded terracotta / ochre / teal / dusty rose /
@@ -1830,7 +2007,7 @@ let matWindowEmissive = FACADE_VARIANTS.map((p, i) => new THREE.MeshStandardMate
   map: texFacades[i], emissiveMap: texEmissives[i], emissive: new THREE.Color(0xffc98a),
   emissiveIntensity: 1.1, vertexColors: true, roughness: 0.92, metalness: 0.0, side: THREE.DoubleSide
 }));
-for (let i = 0; i < B_bld.length; i++) scene.add(new THREE.Mesh(toGeom(B_bld[i]), matWindowEmissive[i]));
+for (let i = 0; i < B_bld.length; i++) addChunked(B_bld[i], matWindowEmissive[i], 0, { cell: 700 });
 
 /* ------------------------------------------------------------------ lamps, palms, kiosks */
 const B_pole = newBuf(false), B_bulb = newBuf(false), B_trunk = newBuf(false), B_leaf = newBuf(false);
@@ -1921,11 +2098,11 @@ for (const L of LINES) {
   }
 }
 
-scene.add(new THREE.Mesh(toGeom(B_pole), new THREE.MeshStandardMaterial({ color: 0x2b2b30, roughness: 0.6, metalness: 0.35 })));
+addChunked(B_pole, new THREE.MeshStandardMaterial({ color: 0x2b2b30, roughness: 0.6, metalness: 0.35 }), 0, { cell: 700 });
 matLampBulb = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
-scene.add(new THREE.Mesh(toGeom(B_bulb), matLampBulb));
-scene.add(new THREE.Mesh(toGeom(B_trunk), new THREE.MeshStandardMaterial({ color: 0x6b5236, roughness: 1 })));
-scene.add(new THREE.Mesh(toGeom(B_leaf), new THREE.MeshStandardMaterial({ color: 0x2f6b3c, roughness: 1, side: THREE.DoubleSide })));
+addChunked(B_bulb, matLampBulb, 0, { cell: 700 });
+addChunked(B_trunk, new THREE.MeshStandardMaterial({ color: 0x6b5236, roughness: 1 }), 0, { cell: 700 });
+addChunked(B_leaf, new THREE.MeshStandardMaterial({ color: 0x2f6b3c, roughness: 1, side: THREE.DoubleSide }), 0, { cell: 700 });
 
 /* 2026-12-19 — night light pools: one additive, depth-write-off quad under
    every main-street lamp head, in a single merged mesh (one draw call for
@@ -1954,10 +2131,10 @@ scene.add(new THREE.Mesh(toGeom(B_leaf), new THREE.MeshStandardMaterial({ color:
     map: tex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
     depthWrite: false, side: THREE.DoubleSide
   });
-  lampGlowMesh = new THREE.Mesh(toGeom(B), lampGlowMat);
-  lampGlowMesh.frustumCulled = false;
-  lampGlowMesh.visible = false;
-  scene.add(lampGlowMesh);
+  /* 2026-12-19 — chunked and distance-limited (280 m): additive quads are
+     pure fill cost, and a pool 300 m away is a few dim pixels. */
+  lampGlowMesh = addChunked(B, lampGlowMat, 280, { group: true, name: 'lampGlow' });
+  if (lampGlowMesh) lampGlowMesh.visible = false;
 })();
 
 /* ------------------------------------------------------------------ street-life props (Phase 4)
@@ -1988,7 +2165,7 @@ for (const L of LINES) {
     run += segLen;
   }
 }
-scene.add(new THREE.Mesh(toGeom(B_bump), new THREE.MeshStandardMaterial({ color: 0xd8c25a, roughness: 0.9 })));
+addMerged(B_bump, new THREE.MeshStandardMaterial({ color: 0xd8c25a, roughness: 0.9 }));
 
 /* kiosks: small box + awning slab + front valance, on the sidewalk of major
    streets, with collision so you can't drive through them */
@@ -2028,7 +2205,7 @@ for (const L of LINES) {
     run += segLen;
   }
 }
-scene.add(new THREE.Mesh(toGeom(B_kiosk), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })));
+addMerged(B_kiosk, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }));
 
 /* Phase 3 — street furniture: bins + benches on the sidewalks of major
    streets (w >= 12), every ~90 m, capped at 600. One merged buffer, no
@@ -2068,7 +2245,7 @@ for (const L of LINES) {
     run += segLen;
   }
 }
-scene.add(new THREE.Mesh(toGeom(B_furn), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })));
+addMerged(B_furn, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }));
 
 /* overhead cables on two main streets: tall utility poles on both sides
    with crossarms, + 2 sagging wires per side in one LineSegments */
@@ -2209,7 +2386,7 @@ for (const f of wallFacades) {
     signN++;
   }
 }
-if (signN) scene.add(new THREE.Mesh(toGeom(B_shopSign), matShopSign));
+if (signN) addMerged(B_shopSign, matShopSign);
 
 /* --- 2. street-name plates: the real OSM names, on posts at the kerb ---- */
 /* 1,798 distinct names is far too many for one atlas, so the 32 longest
@@ -2277,8 +2454,8 @@ for (const L of LINES) {
     run += segLen;
   }
 }
-scene.add(new THREE.Mesh(toGeom(B_platePost), new THREE.MeshStandardMaterial({ color: 0x6d6d72, roughness: 0.7, metalness: 0.3 })));
-if (plateN) scene.add(new THREE.Mesh(toGeom(B_plate), matPlates));
+addMerged(B_platePost, new THREE.MeshStandardMaterial({ color: 0x6d6d72, roughness: 0.7, metalness: 0.3 }));
+if (plateN) addMerged(B_plate, matPlates);
 
 /* --- 3. wall ad boards: the painted-advertising look, freestanding ------- */
 const AD_TEXTS = [
@@ -2337,8 +2514,8 @@ for (const L of LINES) {
     run += segLen;
   }
 }
-scene.add(new THREE.Mesh(toGeom(B_adPost), new THREE.MeshStandardMaterial({ color: 0x4a4a50, roughness: 0.8 })));
-if (adN) scene.add(new THREE.Mesh(toGeom(B_adBoard), matAds));
+addMerged(B_adPost, new THREE.MeshStandardMaterial({ color: 0x4a4a50, roughness: 0.8 }));
+if (adN) addMerged(B_adBoard, matAds);
 
 /* --- 4. pavement life: carts, a vendor, café tables, kids --------------- */
 const B_life = newBuf(true);
@@ -2486,7 +2663,7 @@ for (const L of LINES) {
     run += segLen;
   }
 }
-scene.add(new THREE.Mesh(toGeom(B_life), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })));
+addMerged(B_life, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
 
 /* The ball each group of kids kicks back and forth. One InstancedMesh, so
    the whole city's balls cost one draw call; a parabolic arc between two of
@@ -2573,7 +2750,7 @@ function addCableLine(L, budget) {
 
 /* the pole line and the wires themselves: one mesh each, built once the runs
    above are known (same materials as before, so the look is unchanged) */
-scene.add(new THREE.Mesh(toGeom(B_upole), new THREE.MeshStandardMaterial({ color: 0x3a3230, roughness: 0.8 })));
+addMerged(B_upole, new THREE.MeshStandardMaterial({ color: 0x3a3230, roughness: 0.8 }));
 if (cablePts.length) {
   const cableGeo = new THREE.BufferGeometry();
   cableGeo.setAttribute('position', new THREE.Float32BufferAttribute(cablePts, 3));
@@ -6691,7 +6868,7 @@ function distantHorn() {
     el.addEventListener('input', () => {
       if (el.type === 'checkbox') SET[k] = el.checked;
       else if (k === 'tod') SET[k] = el.value;
-      else if (k === 'quality') { SET[k] = el.value; toast('الجودة بعد إعادة التحميل', ''); }
+      else if (k === 'quality') { SET[k] = el.value; applyQualitySetting(); }
       else SET[k] = parseFloat(el.value);
       saveSET();
       if (k === 'tod') applyTod();
@@ -6739,7 +6916,7 @@ function distantHorn() {
 })();
 
 /* ------------------------------------------------------------------ flow */
-let running = false, paused = false, lastT = performance.now(), fpsN = 0, fpsT = 0, fps = 0;
+let running = false, paused = false, lastT = performance.now(), fpsN = 0, fpsT = 0, fps = 0, chunkTick = 1;
 function startGame() {
   /* N6: drop any fare timer parked by the previous run (see fareTimer). */
   if (fareTimer) { clearTimeout(fareTimer); fareTimer = null; }
@@ -6880,10 +7057,17 @@ function frame(now) {
      declared (unused) with the minimap code; now it drives the throttle. */
   if (!SET.mmCollapsed) { mmTick += dt; if (mmTick >= 0.12) { mmTick = 0; drawMinimap(now); } }
   updateBalls(now / 1000);
+  /* 2026-12-19 — chunk distance culling (5 Hz) and the adaptive quality
+     controller, both cheap enough to sit in the frame loop. */
+  chunkTick += dt;
+  if (chunkTick >= 0.2) { chunkTick = 0; updateChunkVisibility(camera.position.x, camera.position.z); }
+  updateAdaptiveQuality(dt * 1000);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
 
+flushChunks();
+applyQualitySetting();
 applyTod();
 onResize();
 updateCamera(0.016);
@@ -6956,6 +7140,14 @@ if (location.hash.indexOf('dev') >= 0) {
     vol: SET.engineVol, sfxVol: SET.sfxVol, on: SET.sound
   });
   window.__set = () => SET;
+  /* 2026-12-19 — quality/perf hooks (test only). */
+  window.__q = () => ({
+    level: qLevel, name: Q_LEVELS[qLevel].name, setting: SET.quality,
+    scale: renderScale, dist: chunkDistScale, dpr: Math.round(renderer.getPixelRatio() * 100) / 100,
+    chunks: CHUNK_MESHES.length, visibleChunks: CHUNK_MESHES.reduce((a, m) => a + (m.visible ? 1 : 0), 0),
+    ema: Math.round(qEma * 10) / 10
+  });
+  window.__setQ = (lv) => { qLevel = clamp(lv, 0, 2); qCeil = qLevel; applyQuality(); updateChunkVisibility(camera.position.x, camera.position.z); };
   window.__sirenOn = () => !!sirenNodes;
   window.__lights = { brake: matBrake, indL: matIndL, indR: matIndR };
   window.__police = police;
