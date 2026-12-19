@@ -21,7 +21,7 @@ const SET_DEFAULTS = {
   engineVol: 0.6, sfxVol: 1.0, ambVol: 0.7,
   topSpeed: 45, steering: 1.0, difficulty: 'easy', mode: 'fare',
   musicVol: 0.55, musicOn: true,
-  quality: 'high', plTrack: 0, plShuffle: false,
+  quality: 'auto', plTrack: 0, plShuffle: false,
   assist: false, mmCollapsed: false
 };
 /* Settings key bumped to v2 (Phase 7: quality + playlist prefs added).
@@ -39,7 +39,12 @@ function saveSET() {
 }
 if (_migrated) saveSET();
 /* Validate the new v2 fields (old saves / hand-edited saves may lack them). */
-if (SET.quality !== 'low' && SET.quality !== 'high') SET.quality = 'high';
+/* 2026-12-19 — quality became a live dial: auto / high / medium / low.
+   Saves written before this hold the old two-value high/low switch; move
+   them to auto once so the adaptive controller actually runs for existing
+   players (a value picked by hand after this is kept). */
+if (!['auto', 'high', 'medium', 'low'].includes(SET.quality)) SET.quality = 'auto';
+if (!SET.qMig) { SET.quality = 'auto'; SET.qMig = 1; saveSET(); }
 if (typeof SET.plTrack !== 'number' || !isFinite(SET.plTrack)) SET.plTrack = 0;
 SET.plShuffle = !!SET.plShuffle;
 SET.assist = !!SET.assist;
