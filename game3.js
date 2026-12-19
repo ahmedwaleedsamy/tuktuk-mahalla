@@ -17,7 +17,7 @@ const TAU = Math.PI * 2;
 const SET_DEFAULTS = {
   camHeight: 2.5, camDist: 4.2, camFov: 68,
   traffic: 10, pedCount: 20, peds: true,
-  tod: 'dusk', sound: true, sfx: true, fog: false,
+  tod: 'auto', sound: true, sfx: true, fog: false,
   engineVol: 0.6, sfxVol: 1.0, ambVol: 0.7,
   topSpeed: 45, steering: 1.0, difficulty: 'easy', mode: 'fare',
   musicVol: 0.55, musicOn: true,
@@ -54,6 +54,12 @@ if (typeof SET.engineVol !== 'number' || !isFinite(SET.engineVol)) SET.engineVol
 if (typeof SET.sfxVol !== 'number' || !isFinite(SET.sfxVol)) SET.sfxVol = 1.0;
 /* 2026-12-18 — street ambience level (دوشة الشارع), 0..1. */
 if (typeof SET.ambVol !== 'number' || !isFinite(SET.ambVol)) SET.ambVol = 0.7;
+/* 2026-12-19 — day/night cycle: 'auto' follows the city clock, the three
+   presets stay as manual locks. A save that still carries the old fixed
+   'dusk' default is moved to 'auto' once (SET.todMig), so the cycle shows
+   up for existing players; a preset picked by hand after that is kept. */
+if (!['auto', 'dusk', 'day', 'night'].includes(SET.tod)) SET.tod = 'auto';
+if (!SET.todMig) { if (SET.tod === 'dusk') SET.tod = 'auto'; SET.todMig = 1; saveSET(); }
 SET.engineVol = clamp(SET.engineVol, 0, 1);
 SET.sfxVol = clamp(SET.sfxVol, 0, 1);
 SET.ambVol = clamp(SET.ambVol, 0, 1);
@@ -72,6 +78,9 @@ const PLAYER_DEFAULTS = {
      speed, steering, jump or drift, so the handling stays exactly what
      Ahmed tuned. */
   upgrades: { seats: 0, meter: 0, rep: 0, horn: 0 },
+  /* 2026-12-19 — city clock (hours, 0..24): the next shift picks up the
+     day where this one stopped (see the day-cycle section). */
+  clock: 7.2,
   /* Phase 4 — last local change (ms epoch). Drives the cloud merge rule:
      the newer side wins (see the Firebase section below). */
   updatedAt: 0
@@ -91,10 +100,11 @@ if (PLAYER.owned.indexOf(PLAYER.activeVehicle) < 0) PLAYER.activeVehicle = 'tuk1
 if (!Array.isArray(PLAYER.colors) || PLAYER.colors.indexOf('yellow') < 0) PLAYER.colors = ['yellow'];
 if (PLAYER.colors.indexOf(PLAYER.activeColor) < 0) PLAYER.activeColor = 'yellow';
 PLAYER.updatedAt = Math.max(0, Math.floor(Number(PLAYER.updatedAt)) || 0);
+if (typeof PLAYER.clock !== 'number' || !isFinite(PLAYER.clock) || PLAYER.clock < 0 || PLAYER.clock >= 24) PLAYER.clock = 7.2;
 /* 2026-12-18 — upgrade levels: clamped to each upgrade's range here (not
    against the catalogue, which is declared further down), so a hand-edited
    or pre-upgrade save can never grant an out-of-range perk. */
-const U_MAX = { seats: 3, meter: 3, rep: 3, horn: 2 };
+const U_MAX = { seats: 3, meter: 3, rep: 3, horn: 2, tank: 2, eco: 2 };
 if (!PLAYER.upgrades || typeof PLAYER.upgrades !== 'object') PLAYER.upgrades = {};
 for (const k in U_MAX) {
   const v = Math.floor(Number(PLAYER.upgrades[k]));
@@ -107,6 +117,7 @@ for (const k in U_MAX) {
    time instead of stamping "now" (see cloudPull). */
 let fbPinUpdatedAt = 0;
 function savePlayer() {
+  PLAYER.clock = cityClock.h;   /* the city clock rides along with the profile */
   PLAYER.updatedAt = fbPinUpdatedAt || Date.now();
   try { localStorage.setItem(PLAYER_KEY, JSON.stringify(PLAYER)); } catch (e) {}
   scheduleCloudPush();
@@ -397,7 +408,11 @@ const UPGRADES = {
   seats: { id: 'seats', name: 'مقاعد مريحة', desc: 'الراكب بيدفع بقشيش أكتر للسواقة الناعمة', prices: [120, 240, 400] },
   meter: { id: 'meter', name: 'عداد أجرة ديجيتال', desc: '+٢ ج على أجرة كل مشوار', prices: [150, 300, 500] },
   rep: { id: 'rep', name: 'سمعة الأسطى', desc: 'الراكب يستناك ٨ ثواني زيادة قبل ما توكتوك تاني يخطفه', prices: [100, 220, 380] },
-  horn: { id: 'horn', name: 'كلاكس قوي', desc: 'البوق بيبعّد المشاة من مسافة أوسع', prices: [80, 200] }
+  horn: { id: 'horn', name: 'كلاكس قوي', desc: 'البوق بيبعّد المشاة من مسافة أوسع', prices: [80, 200] },
+  /* 2026-12-19 — the two economy upgrades: they pay for themselves in
+     petrol, and neither touches speed, steering, jump or drift. */
+  tank: { id: 'tank', name: 'خزان أكبر', desc: '+٢٥ لتر في الخزان — مشوار أطول من غير تعبئة', prices: [140, 320] },
+  eco: { id: 'eco', name: 'موتور اقتصادي', desc: '−١٥٪ بنزين في كل لفة', prices: [180, 380] }
 };
 function upLevel(id) { return (PLAYER.upgrades && PLAYER.upgrades[id]) || 0; }
 function upPrice(id) { const u = UPGRADES[id]; const l = upLevel(id); return u && l < u.prices.length ? u.prices[l] : null; }
@@ -434,7 +449,9 @@ const RUSH_FARES = 5, CHASE_SURVIVE = 90, CHASE_CATCH_DIST = 3, CHASE_CATCH_TIME
    10 cars / 20 peds -> 5 / 10. Rush stays heavy (20 -> 14). */
 function effTraffic() {
   if (SET.mode === 'rush') return QUALITY_HIGH ? 20 : 14;
-  return clamp(Math.round(SET.traffic * (QUALITY_HIGH ? 1 : 0.5)), 0, 22);
+  /* 2026-12-19 — the hour changes the street: a real rush at 08:00, a
+     nearly empty road at 3 am. hourRush() is 1 for a normal hour. */
+  return clamp(Math.round(SET.traffic * (QUALITY_HIGH ? 1 : 0.5) * hourRush(cityClock.h)), 0, 22);
 }
 function effPeds() { return SET.peds ? clamp(Math.round(SET.pedCount * (QUALITY_HIGH ? 1 : 0.5)), 0, PED_N) : 0; }
 
@@ -718,23 +735,132 @@ scene.add(dir);
 const amb = new THREE.AmbientLight(0xffffff, 0.5);
 scene.add(amb);
 
+/* ------------------------------------------------------------------ day cycle (2026-12-19)
+   The city keeps its own clock instead of one fixed preset. SET.tod 'auto'
+   (the new default) follows it; 'dusk' / 'day' / 'night' stay as manual
+   locks for photos and for anyone who wants a fixed look.
+   TOD_KEYS holds every sky field at a handful of hours; between them the
+   colours lerp in sRGB and the numbers lerp straight, so the same street
+   reads differently at 07:00, at 13:00 and at 19:30 instead of snapping
+   between three presets. The clock advances one game minute per real
+   second while you drive (a 24 h day = 24 real minutes, a 5-fare shift
+   covers ~5 game hours) and is stored on the profile, so the next shift
+   picks up where this one stopped.
+   The same curve drives the night extras: lamp bulbs and the additive
+   pools under them, lit windows, and the tuk's headlight, all from the
+   `lamp` field (0 = full day, ~1.6 = deep night). */
+const TOD_KEYS = [
+  { h: 0.0,  top: 0x04060f, mid: 0x0d1526, bot: 0x14161c, sun: 0x8aa4d0, fog: 0x141a26, hemiSky: 0x26354f, hemiGround: 0x151419, hemi: 0.34, dir: 0x8aa0c8, dirI: 0.30, amb: 0.22, lamp: 1.75, exp: 1.10, fogNear: 70,  fogFar: 380 },
+  { h: 4.2,  top: 0x0a1020, mid: 0x1e2438, bot: 0x1c1c22, sun: 0x9aa8c8, fog: 0x1d2230, hemiSky: 0x33405c, hemiGround: 0x1e1c22, hemi: 0.42, dir: 0x94a2c4, dirI: 0.42, amb: 0.27, lamp: 1.5,  exp: 1.08, fogNear: 72,  fogFar: 390 },
+  { h: 5.8,  top: 0x24365e, mid: 0xe8a878, bot: 0x5a4038, sun: 0xffc08a, fog: 0xc08a6a, hemiSky: 0xa89684, hemiGround: 0x4e4038, hemi: 0.80, dir: 0xffbe8c, dirI: 1.15, amb: 0.45, lamp: 0.70, exp: 1.05, fogNear: 66,  fogFar: 380 },
+  { h: 7.0,  top: 0x2f5f9e, mid: 0xffd0a0, bot: 0x7a6650, sun: 0xffdca8, fog: 0xd9c0a4, hemiSky: 0xd0c4ae, hemiGround: 0x6a5c48, hemi: 1.02, dir: 0xffdcb0, dirI: 1.70, amb: 0.60, lamp: 0.10, exp: 1.02, fogNear: 84,  fogFar: 460 },
+  { h: 9.5,  top: 0x2f6fb5, mid: 0xbcd6ee, bot: 0x7d7666, sun: 0xfff3d0, fog: 0xc4cfd6, hemiSky: 0xd4e6ff, hemiGround: 0x6a6152, hemi: 1.18, dir: 0xfff2d8, dirI: 2.05, amb: 0.72, lamp: 0.0,  exp: 1.0,  fogNear: 100, fogFar: 500 },
+  { h: 12.5, top: 0x2f6fb5, mid: 0xa9cbe8, bot: 0x6d6659, sun: 0xfff3d0, fog: 0xb9c6cf, hemiSky: 0xcfe4ff, hemiGround: 0x6a6152, hemi: 1.15, dir: 0xfff2d8, dirI: 2.0,  amb: 0.70, lamp: 0.0,  exp: 1.0,  fogNear: 100, fogFar: 500 },
+  { h: 16.5, top: 0x3570a8, mid: 0xc8cfcc, bot: 0x7a6a56, sun: 0xffeec2, fog: 0xc9c2b4, hemiSky: 0xd2dcea, hemiGround: 0x6a6152, hemi: 1.05, dir: 0xffe0a8, dirI: 1.70, amb: 0.62, lamp: 0.0,  exp: 1.02, fogNear: 92,  fogFar: 470 },
+  { h: 18.2, top: 0x2a3a66, mid: 0xf2a05c, bot: 0x4a3630, sun: 0xff9a4d, fog: 0xd08a50, hemiSky: 0xc0a888, hemiGround: 0x54423a, hemi: 0.88, dir: 0xffb27a, dirI: 1.45, amb: 0.48, lamp: 0.40, exp: 1.05, fogNear: 64,  fogFar: 360 },
+  { h: 19.6, top: 0x121c34, mid: 0x4a5478, bot: 0x24222a, sun: 0xc08a70, fog: 0x333a4a, hemiSky: 0x5a6480, hemiGround: 0x2a2428, hemi: 0.62, dir: 0xb09898, dirI: 0.80, amb: 0.38, lamp: 1.0,  exp: 1.07, fogNear: 76,  fogFar: 400 },
+  { h: 20.9, top: 0x04060e, mid: 0x0b1424, bot: 0x14161c, sun: 0x9fb8e0, fog: 0x141a26, hemiSky: 0x33456b, hemiGround: 0x1c1b20, hemi: 0.45, dir: 0x9fb4e0, dirI: 0.55, amb: 0.30, lamp: 1.5,  exp: 1.08, fogNear: 80,  fogFar: 430 },
+  { h: 23.0, top: 0x030409, mid: 0x080e1a, bot: 0x0f1116, sun: 0x93aacf, fog: 0x10151e, hemiSky: 0x2b3a56, hemiGround: 0x17161b, hemi: 0.37, dir: 0x93a8cc, dirI: 0.34, amb: 0.24, lamp: 1.65, exp: 1.09, fogNear: 74,  fogFar: 400 }
+];
+/* City clock in hours (0..24), restored from the profile: the next shift
+   picks up the day where the last one stopped. */
+const cityClock = { h: PLAYER.clock };
+const _todC = {
+  top: new THREE.Color(), mid: new THREE.Color(), bot: new THREE.Color(), sun: new THREE.Color(),
+  fog: new THREE.Color(), hemiSky: new THREE.Color(), hemiGround: new THREE.Color(), dir: new THREE.Color()
+};
+function lerpHex(out, h1, h2, t) {
+  out.setRGB(
+    lerp((h1 >> 16) & 255, (h2 >> 16) & 255, t) / 255,
+    lerp((h1 >> 8) & 255, (h2 >> 8) & 255, t) / 255,
+    lerp(h1 & 255, h2 & 255, t) / 255,
+    THREE.SRGBColorSpace);
+  return out;
+}
+/* Keyframe pair around hour h (wraps 23:00 -> 00:00). */
+function todPair(h) {
+  const K = TOD_KEYS, n = K.length;
+  let i = n - 1;
+  for (let k = 0; k < n; k++) if (h >= K[k].h) i = k;
+  const a = K[i], b = K[(i + 1) % n];
+  let span = (b.h - a.h + 24) % 24;
+  if (span <= 0) span = 24;
+  const t = clamp(((h - a.h + 24) % 24) / span, 0, 1);
+  return { a, b, t };
+}
+/* Interpolated sky for a given hour; also fills _todC with the colours. */
+function todAt(h) {
+  const { a, b, t } = todPair(h);
+  const L = (k) => lerp(a[k], b[k], t);
+  for (const k in _todC) lerpHex(_todC[k], a[k], b[k], t);
+  return {
+    top: _todC.top, mid: _todC.mid, bot: _todC.bot, sun: _todC.sun, fog: _todC.fog,
+    hemiSky: _todC.hemiSky, hemiGround: _todC.hemiGround, dir: _todC.dir,
+    hemi: L('hemi'), dirI: L('dirI'), amb: L('amb'), lamp: L('lamp'), exp: L('exp'),
+    fogNear: L('fogNear'), fogFar: L('fogFar')
+  };
+}
+/* How busy the street is at hour h: 1 = normal. Drives traffic density and
+   how often the ambience fires (a morning rush sounds different from 3 am). */
+function hourRush(h) {
+  if (h >= 7 && h < 9.6) return 1.4;
+  if (h >= 13.4 && h < 16.6) return 1.3;
+  if (h >= 18 && h < 21.5) return 1.15;
+  if (h >= 21.5 || h < 5.4) return 0.45;
+  if (h < 6.8) return 0.7;
+  return 1;
+}
+/* Night extras shared by both paths: lamp bulbs + pools, lit windows, the
+   tuk's headlight. lamp 0 = noon, ~1.7 = deep night. */
+function applyNightExtras(lamp) {
+  const night = clamp(lamp / 1.4, 0, 1);
+  if (matLampBulb) matLampBulb.color.setHex(lamp > 0.2 ? 0xffd9a0 : 0xbfc4cc);
+  if (matWindowEmissive) for (const m of matWindowEmissive) m.emissiveIntensity = 0.25 + 0.95 * night;
+  if (lampGlowMat) { lampGlowMat.opacity = clamp(night * 0.85, 0, 0.85); lampGlowMesh.visible = night > 0.06; }
+  if (typeof headLight !== 'undefined' && headLight) headLight.intensity = 18 + 34 * night;
+  const sun = clamp(1 - night * 1.15, 0, 1);
+  dir.position.set(-60 - 40 * (sun - 0.5), 30 + 22 * sun, -110 + 30 * (0.5 - sun));
+}
 function applyTod() {
-  const S = SKIES[SET.tod] || SKIES.dusk;
-  skyU.top.value.setHex(S.top);
-  skyU.mid.value.setHex(S.mid);
-  skyU.bot.value.setHex(S.bot);
-  skyU.sun.value.setHex(S.sun);
-  scene.fog.color.setHex(S.fog);
-  hemi.color.setHex(S.hemiSky);
-  hemi.groundColor.setHex(S.hemiGround);
-  hemi.intensity = S.hemi;
-  dir.color.setHex(S.dir);
-  dir.intensity = S.dirI;
-  amb.intensity = S.amb;
-  renderer.toneMappingExposure = S.exp;
-  if (matLampBulb) matLampBulb.color.setHex(S.lamp > 0.2 ? 0xffd9a0 : 0xbfc4cc);
-  if (matWindowEmissive) for (const m of matWindowEmissive) m.emissiveIntensity = SET.tod === 'day' ? 0.25 : 1.15;
-  applyFog();
+  let P;
+  if (SET.tod === 'auto') P = todAt(cityClock.h);
+  else {
+    const S = SKIES[SET.tod] || SKIES.dusk;
+    P = {
+      top: _todC.top.setHex(S.top), mid: _todC.mid.setHex(S.mid), bot: _todC.bot.setHex(S.bot),
+      sun: _todC.sun.setHex(S.sun), fog: _todC.fog.setHex(S.fog),
+      hemiSky: _todC.hemiSky.setHex(S.hemiSky), hemiGround: _todC.hemiGround.setHex(S.hemiGround),
+      dir: _todC.dir.setHex(S.dir),
+      hemi: S.hemi, dirI: S.dirI, amb: S.amb, lamp: S.lamp, exp: S.exp, fogNear: S.fogNear, fogFar: S.fogFar
+    };
+  }
+  skyU.top.value.copy(P.top);
+  skyU.mid.value.copy(P.mid);
+  skyU.bot.value.copy(P.bot);
+  skyU.sun.value.copy(P.sun);
+  scene.fog.color.copy(P.fog);
+  hemi.color.copy(P.hemiSky);
+  hemi.groundColor.copy(P.hemiGround);
+  hemi.intensity = P.hemi;
+  dir.color.copy(P.dir);
+  dir.intensity = P.dirI;
+  amb.intensity = P.amb;
+  renderer.toneMappingExposure = P.exp;
+  if (SET.fog) { scene.fog.near = 25; scene.fog.far = 200; }
+  else { scene.fog.near = P.fogNear; scene.fog.far = P.fogFar; }
+  applyNightExtras(P.lamp);
+}
+/* Called every frame: advances the city clock and re-applies the sky about
+   once a second (cheap: a dozen colour copies), so the light drifts while
+   you drive instead of jumping. */
+let todTick = 0;
+function updateDayCycle(dt) {
+  if (SET.tod !== 'auto') return;
+  cityClock.h = (cityClock.h + dt / 60) % 24;   /* 1 game minute per real second */
+  todTick += dt;
+  if (todTick < 0.9) return;
+  todTick = 0;
+  applyTod();
 }
 
 /* Phase 6 — optional light fog (weather variant): reuses the tod fog colour,
@@ -1709,6 +1835,9 @@ for (let i = 0; i < B_bld.length; i++) scene.add(new THREE.Mesh(toGeom(B_bld[i])
 /* ------------------------------------------------------------------ lamps, palms, kiosks */
 const B_pole = newBuf(false), B_bulb = newBuf(false), B_trunk = newBuf(false), B_leaf = newBuf(false);
 let matLampBulb = null;
+/* 2026-12-19 — lamp heads collected for the night light pools. */
+const lampPts = [];
+let lampGlowMesh = null, lampGlowMat = null;
 
 function addPole(x, z, h) {
   const r = 0.11;
@@ -1779,6 +1908,10 @@ for (const L of LINES) {
       const lx = px + nx * side * off, lz = pz + nz * side * off;
       const lh = rand(4.6, 5.6);
       addPole(lx, lz, lh);
+      /* 2026-12-19 — remember the main-street lamp heads for the night
+         light pools (applyNightExtras fades them in with the clock). Capped
+         so a merged buffer stays a single cheap draw call. */
+      if (L.w >= 12 && lampPts.length < 4200) lampPts.push({ x: lx, z: lz, y: lh });
       if (L.w >= 15) addLampArm(lx, lz, lh, -nx * side, -nz * side);
       if (L.w >= 15 && Math.random() < 0.55) {
         addPalm(px - nx * side * (half + 1.4), pz - nz * side * (half + 1.4));
@@ -1793,6 +1926,39 @@ matLampBulb = new THREE.MeshBasicMaterial({ color: 0xffd9a0 });
 scene.add(new THREE.Mesh(toGeom(B_bulb), matLampBulb));
 scene.add(new THREE.Mesh(toGeom(B_trunk), new THREE.MeshStandardMaterial({ color: 0x6b5236, roughness: 1 })));
 scene.add(new THREE.Mesh(toGeom(B_leaf), new THREE.MeshStandardMaterial({ color: 0x2f6b3c, roughness: 1, side: THREE.DoubleSide })));
+
+/* 2026-12-19 — night light pools: one additive, depth-write-off quad under
+   every main-street lamp head, in a single merged mesh (one draw call for
+   the whole city). Invisible by day; applyNightExtras fades the material
+   in with the clock, so the street lights come on at dusk instead of
+   popping. A real PointLight per lamp would cost far too much on a mid
+   Android phone. */
+(function buildLampGlow() {
+  if (!lampPts.length) return;
+  const tex = makeTex(64, 64, (g, w, h) => {
+    const rg = g.createRadialGradient(w / 2, h / 2, 1, w / 2, h / 2, w / 2);
+    rg.addColorStop(0, 'rgba(255,214,150,1)');
+    rg.addColorStop(0.45, 'rgba(255,196,120,.42)');
+    rg.addColorStop(1, 'rgba(255,180,100,0)');
+    g.fillStyle = rg; g.fillRect(0, 0, w, h);
+  });
+  const B = newBuf(false);
+  const S = 9.5;
+  for (const p of lampPts) {
+    addQuad(B,
+      { x: p.x - S, y: 0.07, z: p.z - S }, { x: p.x + S, y: 0.07, z: p.z - S },
+      { x: p.x + S, y: 0.07, z: p.z + S }, { x: p.x - S, y: 0.07, z: p.z + S },
+      [[0, 0], [1, 0], [1, 1], [0, 1]], UP, null);
+  }
+  lampGlowMat = new THREE.MeshBasicMaterial({
+    map: tex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide
+  });
+  lampGlowMesh = new THREE.Mesh(toGeom(B), lampGlowMat);
+  lampGlowMesh.frustumCulled = false;
+  lampGlowMesh.visible = false;
+  scene.add(lampGlowMesh);
+})();
 
 /* ------------------------------------------------------------------ street-life props (Phase 4)
    All merged — one buffer per family, no per-prop meshes. Counts are
@@ -2997,7 +3163,7 @@ function paintGarage() {
   const ul = $('upgrade-list');
   if (ul) {
     ul.innerHTML = '';
-    for (const k of ['seats', 'meter', 'rep', 'horn']) {
+    for (const k of ['seats', 'meter', 'rep', 'horn', 'tank', 'eco']) {
       const u = UPGRADES[k];
       const lv = upLevel(k);
       const max = u.prices.length;
@@ -4290,7 +4456,7 @@ function doJump() {
   if (overlayOpen('settings') || overlayOpen('garage') || overlayOpen('auth') || overlayOpen('paused')) return;
   const ae = document.activeElement;
   if (ae && /^(INPUT|TEXTAREA)$/.test(ae.tagName)) return;
-  if (game.state !== 'pickup' && game.state !== 'dropoff' && game.state !== 'chase' && game.state !== 'free' && game.state !== 'tour') return;
+  if (game.state !== 'pickup' && game.state !== 'dropoff' && game.state !== 'waitspot' && game.state !== 'chase' && game.state !== 'free' && game.state !== 'tour') return;
   if (player.jumpY > 0 || player.jumpV !== 0) return; /* single jump — land first */
   player.jumpV = JUMP_V;
   sfxJump();
@@ -4362,7 +4528,11 @@ function updatePlayer(dt) {
   const spdBefore = player.speed;
   const maxSp = effTopSpeed() / 3.6; /* N6: difficulty base × active vehicle */
   const accel = 4.6, brakePow = 9.5;
-  if (keys.gas) player.speed += accel * dt;
+  /* 2026-12-19 — an empty tank means the engine is off: no throttle, the
+     tuk rolls to a stop. Everything else (steering, jump, drift, caps)
+     behaves exactly as before, and a jerry-can or a pump gets you going. */
+  const engineOn = game.fuel === undefined || game.fuel > 0;
+  if (keys.gas && engineOn) player.speed += accel * dt;
   else if (keys.brake) player.speed -= brakePow * dt;
   else player.speed -= Math.sign(player.speed) * Math.min(Math.abs(player.speed), 1.7 * dt);
 
@@ -4960,26 +5130,66 @@ function pickLine(pool, last) {
   do { i = (Math.random() * pool.length) | 0; } while (pool.length > 1 && i === last);
   return { line: pool[i], idx: i };
 }
-/* Phase 6 — passenger moods: normal (timer/tip as-is), hurried (tighter
-   timer ×0.8 but +6 tip), relaxed (roomier timer ×1.15, normal tip). */
-const MOODS = [
-  { key: 'normal', timerMult: 1, tipBonus: 0, w: 5 },
-  { key: 'hurried', timerMult: 0.8, tipBonus: 6, w: 3 },
-  { key: 'relaxed', timerMult: 1.15, tipBonus: 0, w: 2 }
+/* 2026-12-19 — passenger personalities (replaces the three Phase-6 moods).
+   Each one changes three things and they pull against each other, so the
+   passenger in the street is a decision, not a reskin:
+     timerMult  how much road time he gives you (lower = tighter clock)
+     tipBonus   what he adds to the tip (ج)
+     patience   how long he stands at the kerb before the rival tuk-tuk
+                takes him (multiplies rivalPatience())
+     chatter    what he says on the way (a bubble over the HUD)
+   مستعجل pays best and waits least; حكّاء keeps you company; ساكت pays a
+   little more for silence; كريم pays the most but wants a calm ride. */
+const PERSONAS = [
+  { key: 'normal', name: 'عادي', timerMult: 1, tipBonus: 0, patience: 1, w: 6, chatter: [] },
+  { key: 'hurried', name: 'مستعجل', timerMult: 0.78, tipBonus: 9, patience: 0.6, w: 4,
+    chatter: ['بسرعة يا أسطى، أنا متأخر!', 'لو وصلتني بدري هديك زيادة', 'خد أقرب طريق، مش مهم الطريق حلو'] },
+  { key: 'talker', name: 'حكّاء', timerMult: 1.05, tipBonus: 3, patience: 1.2, w: 3,
+    chatter: ['الشارع ده اتغير خالص يا أسطى', 'أنا كنت ساكن هنا زمان', 'الغزل شغال تاني ولا لسه؟', 'الحياة غالية اليومين دول، مش كده؟'] },
+  { key: 'silent', name: 'ساكت', timerMult: 1, tipBonus: 4, patience: 1, w: 3, chatter: [] },
+  { key: 'generous', name: 'كريم', timerMult: 1.12, tipBonus: 12, patience: 1.3, w: 2,
+    chatter: ['على مهلك، مش مستعجل', 'خد وقتك في الطريق', 'الجو حلو النهاردة'] }
 ];
-function pickMood() {
+function weightedPick(list) {
   let tot = 0;
-  for (const m of MOODS) tot += m.w;
+  for (const m of list) tot += m.w;
   let r = Math.random() * tot;
-  for (const m of MOODS) { r -= m.w; if (r <= 0) return m; }
-  return MOODS[0];
+  for (const m of list) { r -= m.w; if (r <= 0) return m; }
+  return list[0];
 }
+function pickPersona() { return weightedPick(PERSONAS); }
+
+/* ------------------------------------------------------------------ mission types (2026-12-19)
+   A shift is no longer five identical fares. Every waiting spot carries one
+   job, and the spot's marker colour says which:
+     fare      أخضر   مشوار        — the classic passenger ride
+     delivery  أزرق   توصيل طلبية  — no passenger: take the parcel, drop it
+     stand     برتقالي من الموقف   — three riders board at once, pay ×1.6
+     urgent    أحمر   مستعجل       — tight clock, pays ×1.45
+     wait      بنفسجي استناني      — he asks you to wait before the trip
+   payMult multiplies (base + tip); timerMult multiplies the clock. Nothing
+   here touches the driving model. */
+const MISSIONS = {
+  fare:     { key: 'fare',     name: 'مشوار',        color: 0x7ee0a8, w: 5, payMult: 1,    timerMult: 1 },
+  delivery: { key: 'delivery', name: 'توصيل طلبية',  color: 0x7ec8e0, w: 3, payMult: 0.9,  timerMult: 0.92 },
+  stand:    { key: 'stand',    name: 'من الموقف',    color: 0xffa94d, w: 2, payMult: 1.6,  timerMult: 1.05 },
+  urgent:   { key: 'urgent',   name: 'مستعجل',       color: 0xff7a6b, w: 3, payMult: 1.45, timerMult: 0.7 },
+  wait:     { key: 'wait',     name: 'استناني',      color: 0xc9a0ff, w: 2, payMult: 1.15, timerMult: 1.15 }
+};
+const MISSION_LIST = Object.keys(MISSIONS).map((k) => MISSIONS[k]);
+function pickMission() { return weightedPick(MISSION_LIST); }
+/* What the passenger says when he boards, per mission. */
+const MISSION_BOARD = {
+  fare: '', stand: 'احنا تلاتة على نفس الطريق — ',
+  urgent: 'مستعجل! الوقت قصير — ', wait: 'استناني شوية قبل ما نتحرك — '
+};
 
 /* Generic run end (Phase 6): shared by the shift end, chase win/caught and
    rush win/fail. `label`/`value` fill the overlay's second line
    (مشاوير: N / صمدت: N ث). */
 function endRun(title, text, label, value, jingle) {
   if (game.state === 'over') return;
+  game.money = Math.round(game.money);   /* petrol leaves fractions behind */
   game.state = 'over';
   running = false;
   /* Task 6 — win jingle on shift/rush/chase/tour wins (call sites pass
@@ -4990,15 +5200,19 @@ function endRun(title, text, label, value, jingle) {
      A completed shift/rush run also counts toward PLAYER.shifts. This runs
      once per run (the guard above), and partial money from a failed shift
      still banks — you keep what you earned. */
-  let banked = 0;
+  let banked = 0, bill = 0;
   if ((SET.mode === 'fare' || SET.mode === 'rush') && game.money > 0) {
-    banked = game.money;
+    /* 2026-12-19 — damage you did not fix at the pump is billed now, at a
+       worse rate, so a crashy shift eats its own profit. */
+    bill = Math.round((game.damage || 0) * REPAIR_BILL_RATE);
+    banked = Math.max(0, game.money - bill);
     PLAYER.wallet += banked;
     if ((SET.mode === 'fare' && game.fares >= SHIFT_FARES) ||
         (SET.mode === 'rush' && game.fares >= RUSH_FARES)) PLAYER.shifts += 1;
     savePlayer();
   }
   game.banked = banked;
+  game.bill = bill;
   markPickup.visible = false;
   hideWaitingMarkers();
   markDest.visible = false;
@@ -5011,6 +5225,11 @@ function endRun(title, text, label, value, jingle) {
     const _bk = $('overbanked'); if (_bk) _bk.textContent = banked;
     const _wl = $('overwallet'); if (_wl) _wl.textContent = PLAYER.wallet;
   }
+  /* 2026-12-19 — what the shift cost: fuel bought at the pump, repairs paid
+     there, and the end-of-run bill for what was left bent. */
+  const _of = $('overfuel'); if (_of) _of.textContent = Math.round(game.spentFuel || 0);
+  const _or = $('overrepair'); if (_or) _or.textContent = Math.round((game.spentRepair || 0) + bill);
+  const _sr = $('overspendrow'); if (_sr) _sr.style.display = (game.spentFuel || game.spentRepair || bill) ? '' : 'none';
   paintProfile();
   const _l = $('overlabel'); if (_l) _l.textContent = label;
   $('overtext').textContent = text;
@@ -5086,15 +5305,31 @@ function pickWaitingSpot() {
 }
 function syncWaitingMarkers() {
   for (let i = 0; i < markWait.length; i++) {
-    const w = game.waiting[i];
-    if (w) { markWait[i].position.set(w.x, 0, w.z); markWait[i].visible = true; markWait[i].scale.setScalar(1); }
-    else { markWait[i].visible = false; markWait[i].scale.setScalar(1); }
+    const w = game.waiting[i], m = markWait[i];
+    if (w) {
+      m.position.set(w.x, 0, w.z); m.visible = true; m.scale.setScalar(1);
+      /* 2026-12-19 — the ring/pin colour tells you which job it is before
+         you drive over (see MISSIONS). */
+      const col = (MISSIONS[w.m] || MISSIONS.fare).color;
+      if (m.userData.col !== col) {
+        m.userData.col = col;
+        for (const c of m.children) if (c.material && c.material.color) c.material.color.setHex(col);
+      }
+    }
+    else { m.visible = false; m.scale.setScalar(1); }
   }
 }
 /* Top the waiting pool back up to WAITING_N (called at run start and after
    every dropoff/timeout, so ~5 are always waiting). */
+/* 2026-12-19 — a waiting spot is a job, not just a point: the mission type
+   (MISSIONS) and the personality of the person standing there (PERSONAS)
+   are rolled once, when the spot appears, so the marker colour and the
+   patience clock agree with what happens when you arrive. */
+function makeSpot(p) {
+  return { x: p.x, z: p.z, ang: p.ang, m: pickMission(), pax: pickPersona() };
+}
 function refillWaiting() {
-  while (game.waiting.length < WAITING_N) game.waiting.push(pickWaitingSpot());
+  while (game.waiting.length < WAITING_N) game.waiting.push(makeSpot(pickWaitingSpot()));
   syncWaitingMarkers();
   syncPickupTarget();
 }
@@ -5112,7 +5347,11 @@ function newFare() {
   toast(n ? game.waiting.length + ' ركاب مستنيين — أقرب واحد على بُعد ' + Math.round(n.d) + ' م' : 'راكب على بُعد …', '');
   updateTask();
 }
-function pickupFare() {
+function pickupFare(spot) {
+  const mission = MISSIONS[(spot && spot.m) || 'fare'] || MISSIONS.fare;
+  const persona = (spot && spot.pax) || PERSONAS[0];
+  game.mission = mission;
+  game.mood = persona;
   const p = roadPointNear(150, 430);
   const d = Math.hypot(p.x - player.x, p.z - player.z);
   game.tripDist = d; /* fare base scales with the trip length, not with the
@@ -5125,26 +5364,47 @@ function pickupFare() {
   const destPlace = nearestDestination(p.x, p.z, 120);
   game.destName = destPlace ? destLabel(destPlace) : nearestNamedStreet(p.x, p.z, 300);
   const D = diffParams();
-  /* Phase 6 — passenger mood: hurried tightens the timer but pays +6 tip,
-     relaxed loosens the timer. */
-  game.mood = pickMood();
   game.fareHits = 0; game.stunt = 0; /* stunt bonus resets every trip */
   game.comfort = 0.7; /* smooth-driving tip meter (see comfortTick) */
-  /* Rush hour: tighter timers on top of the difficulty params. */
+  /* Rush hour: tighter timers on top of the difficulty params. The persona
+     and the mission both scale the clock (see PERSONAS / MISSIONS). */
   const baseLimit = SET.mode === 'rush' ? d / (D.timerDiv * 1.2) + D.timerBase * 0.7 : d / D.timerDiv + D.timerBase;
-  game.limit = baseLimit * game.mood.timerMult;
+  game.limit = baseLimit * persona.timerMult * mission.timerMult;
   game.timeLeft = game.limit;
   game.warnSec = 0;
   markPickup.visible = false;
   markDest.position.set(p.x, 0, p.z); markDest.visible = true;
-  startBoarding();
-  sfxBoard(); /* Task 6 — boarding hop, delayed 0.3 s inside sfxBoard */
-  /* Phase 6 — boarding line varies (never repeats the previous one); the
-     mood is flagged up front so the player knows the deal. */
-  const bl = pickLine(BOARD_LINES, lastBoard); lastBoard = bl.idx;
-  const moodPre = game.mood.key === 'hurried' ? 'مستعجل! ' : game.mood.key === 'relaxed' ? 'على مهلك — ' : '';
-  toast(game.destName ? '«' + moodPre + bl.line.replace('{D}', game.destName) + '» · ' + Math.round(d) + ' م' : 'وصّل · ' + Math.round(d) + ' م', 'good');
-  sfxPickup(); /* Task 6 — pickup chime (was blip 660) */
+  /* 2026-12-19 — mission shape. A delivery has nobody aboard; an
+     "استناني" job holds the trip until the passenger is ready (state
+     'waitspot', driven from updateFare). */
+  game.waitT = 0; game.waitPaid = 0; game.pendX = p.x; game.pendZ = p.z;
+  if (mission.key === 'delivery') {
+    hidePassenger();
+    const shop = destPlace ? destPlace.name : nearestNamedStreet(spot ? spot.x : player.x, spot ? spot.z : player.z, 200);
+    toast('خدت الطلبية من ' + (shop || 'المحل') + ' — سلّمها · ' + Math.round(d) + ' م', 'good');
+    sfxPickup();
+  } else {
+    startBoarding();
+    sfxBoard(); /* Task 6 — boarding hop, delayed 0.3 s inside sfxBoard */
+    /* Boarding line varies (never repeats the previous one); the persona and
+       the mission are flagged up front so the player knows the deal. */
+    const bl = pickLine(BOARD_LINES, lastBoard); lastBoard = bl.idx;
+    const pre = MISSION_BOARD[mission.key] || '';
+    const moodPre = persona.key === 'hurried' ? 'مستعجل! ' : persona.key === 'generous' ? 'على مهلك — ' : '';
+    toast(game.destName ? '«' + pre + moodPre + bl.line.replace('{D}', game.destName) + '» · ' + Math.round(d) + ' م' : 'وصّل · ' + Math.round(d) + ' م', 'good');
+    sfxPickup(); /* Task 6 — pickup chime (was blip 660) */
+    if (mission.key === 'wait') {
+      game.state = 'waitspot';
+      game.waitT = 15 + Math.round(Math.random() * 10);
+      game.waitLeft = game.waitT;
+      markDest.visible = false;
+      /* Stay at the kerb: the route, the arrow and the "did he drive off?"
+         check all read tx/tz, so they must point at the pickup spot until
+         beginDropoff swaps in the destination. */
+      if (spot) { game.tx = spot.x; game.tz = spot.z; }
+      toast('«استناني شوية» — اقف جنبه · ' + game.waitT + ' ث', 'good');
+    }
+  }
   updateTask();
 }
 /* N6 — the fare flow parks a setTimeout (next fare / shift end) after every
@@ -5157,9 +5417,12 @@ function finishFare() {
   if (game.state !== 'dropoff') return;
   game.state = 'done';
   const left = game.timeLeft;
+  const mission = game.mission || MISSIONS.fare;
   /* 2026-12-18 — the عداد upgrade adds a flat +2 ج per level to the meter
-     fare (the tip/smooth/stunt lines are untouched). */
-  const base = 9 + Math.round((game.tripDist || 0) * 0.02) + 2 * upLevel('meter');
+     fare (the tip/smooth/stunt lines are untouched). 2026-12-19 — the base
+     and the tip are then scaled by the mission's payMult, and a parcel pays
+     a little less than a person. */
+  const base = (mission.key === 'delivery' ? 8 : 9) + Math.round((game.tripDist || 0) * 0.02) + 2 * upLevel('meter');
   /* Rush hour pays bigger tips. The tip is the time bonus: full tip when
      more than 40% of the timer is left, half tip otherwise. Phase 6: a
      hurried passenger adds +6 on top. */
@@ -5172,10 +5435,14 @@ function finishFare() {
      flat +2 clean-driving bonus. */
   /* 2026-12-18 — the مقاعد upgrade lifts the smooth-driving tip ceiling
      (8 → 10/12/14 ج) without touching how comfort is earned. */
-  const smooth = Math.round((game.comfort === undefined ? 0.7 : game.comfort) * (8 + 2 * upLevel('seats')));
+  /* A parcel does not tip for a smooth ride; a waiting job pays for the
+     time you stood there (0.35 ج a second). */
+  const smooth = mission.key === 'delivery' ? 0
+    : Math.round((game.comfort === undefined ? 0.7 : game.comfort) * (8 + 2 * upLevel('seats')));
+  const waitFee = Math.round((game.waitT || 0) * 0.35);
   /* Stunt bonus (jump + drift, capped at STUNT_CAP per trip — see awardStunt). */
   const stunt = game.stunt || 0;
-  const total = base + tip + smooth + stunt;
+  const total = Math.round((base + tip) * mission.payMult) + smooth + stunt + waitFee;
   game.money += total; game.fares += 1;
   if (total > game.best) {
     game.best = total;
@@ -5185,7 +5452,8 @@ function finishFare() {
   /* Phase 6 — payout breakdown (base + tip + clean bonus) plus a varied
      thanks line, never the same as the previous fare's. */
   const th = pickLine(THANKS_LINES, lastThanks); lastThanks = th.idx;
-  toast(th.line + ' +' + total + ' ج (أجرة ' + base + ' + بقشيش ' + tip + (smooth ? ' + سواقة ناعمة ' + smooth : '') + (stunt ? ' + حركات ' + stunt : '') + ')', 'good');
+  const mTag = mission.key === 'fare' ? '' : mission.name + ' · ';
+  toast(mTag + th.line + ' +' + total + ' ج (أجرة ' + base + ' + بقشيش ' + tip + (smooth ? ' + سواقة ناعمة ' + smooth : '') + (waitFee ? ' + استنى ' + waitFee : '') + (stunt ? ' + حركات ' + stunt : '') + ')', 'good');
   sfxDropoff(); /* Task 6 — dropoff chime (was blip 880) */
   sfxCash(); /* Task 6 — cha-ching, staggered just after the chime */
   markDest.visible = false;
@@ -5247,6 +5515,28 @@ function updateFare(dt) {
     }
     return;
   }
+  /* 2026-12-19 — "استناني" job: the passenger is aboard but not ready. He
+     waits a few seconds at the kerb; you have to stay put (drive off and he
+     gets out). The trip clock only starts when he says go. */
+  if (game.state === 'waitspot') {
+    game.waitLeft -= dt;
+    const stayD = Math.hypot(game.tx - player.x, game.tz - player.z);
+    game.dist = stayD;
+    if (stayD > 28) {
+      toast('الراكب زهق ونزل ومشي!', 'bad');
+      sfxCancel();
+      game.state = 'done';
+      markDest.visible = false;
+      startAlighting();
+      if (SET.mode === 'rush') {
+        endRun('الزحمة غلبتك!', 'الراكب نزل قبل ما تتحركوا. عملت ' + game.money + ' ج في ' + game.fares + ' مشاوير.', 'مشاوير:', game.fares);
+      } else fareTimer = setTimeout(newFare, 1100);
+      updateTask();
+      return;
+    }
+    if (game.waitLeft <= 0) beginDropoff();
+    return;
+  }
   if (game.state !== 'pickup' && game.state !== 'dropoff') return;
   const d = Math.hypot(game.tx - player.x, game.tz - player.z);
   game.dist = d;
@@ -5265,12 +5555,18 @@ function updateFare(dt) {
       m.scale.setScalar(n && w === n.w ? 1.15 + Math.sin(tNow * 4) * 0.08 : 1);
     }
     if (n && n.d < trig) {
-      game.waiting.splice(game.waiting.indexOf(n.w), 1);
+      const spot = n.w;
+      game.waiting.splice(game.waiting.indexOf(spot), 1);
       syncWaitingMarkers();
-      pickupFare();
+      pickupFare(spot);
     }
   } else if (game.state === 'dropoff') {
     game.timeLeft -= dt;
+    /* 2026-12-19 — a talkative passenger says something on the way. */
+    if (game.mood && game.mood.chatter && game.mood.chatter.length) {
+      game.chatterT = (game.chatterT === undefined ? 9 : game.chatterT) - dt;
+      if (game.chatterT <= 0) { game.chatterT = 12 + Math.random() * 9; paxSay(pick(game.mood.chatter)); }
+    }
     /* Task 6 — timer warning: one beep per whole second in the last 10 s
        (game.warnSec remembers the last second beeped, so it can't stack). */
     if (game.timeLeft <= 10 && game.timeLeft > 0) {
@@ -5283,6 +5579,40 @@ function updateFare(dt) {
   }
 }
 
+/* 2026-12-19 — the "استناني" job: the passenger is ready, the trip clock
+   starts now and the destination marker goes live. */
+function beginDropoff() {
+  game.state = 'dropoff';
+  game.tx = game.pendX; game.tz = game.pendZ;
+  game.waitPaid = game.waitT;
+  markDest.position.set(game.pendX, 0, game.pendZ);
+  markDest.visible = true;
+  const D = diffParams();
+  const mission = game.mission || MISSIONS.fare;
+  const persona = game.mood || PERSONAS[0];
+  const baseLimit = SET.mode === 'rush'
+    ? game.tripDist / (D.timerDiv * 1.2) + D.timerBase * 0.7
+    : game.tripDist / D.timerDiv + D.timerBase;
+  game.limit = baseLimit * persona.timerMult * mission.timerMult;
+  game.timeLeft = game.limit;
+  game.warnSec = 0;
+  game.comfort = 0.7;
+  toast('يلا بينا — ' + game.destName + ' · ' + Math.round(game.tripDist) + ' م', 'good');
+  sfxBoard();
+  updateTask();
+}
+/* A small speech bubble over the HUD for passenger chatter (the toast is
+   reserved for fares, timers and money). */
+let paxSayT = null;
+function paxSay(msg) {
+  const el = $('paxsay');
+  if (!el || !msg) return;
+  el.textContent = '«' + msg + '»';
+  el.classList.add('show');
+  clearTimeout(paxSayT);
+  paxSayT = setTimeout(() => el.classList.remove('show'), 3600);
+}
+
 /* Collisions cost TIME, never an instant fail (Phase 2). Cheap: only the
    active cars/peds, whose last drawn positions are cached on c.x/c.z and
    p.x/p.z by updateTraffic/updatePeds. One hit per 1.5 s, none in the first
@@ -5293,7 +5623,7 @@ function checkHits(dt) {
   if (hitCooldown > 0) { hitCooldown -= dt; return; }
   /* Fares, chase, tour and free roam all collide (the player always slows
      down); only fare modes lose money/time. 'done'/'over' never collide. */
-  if (game.state !== 'pickup' && game.state !== 'dropoff' && game.state !== 'chase' && game.state !== 'free' && game.state !== 'tour') return;
+  if (game.state !== 'pickup' && game.state !== 'dropoff' && game.state !== 'waitspot' && game.state !== 'chase' && game.state !== 'free' && game.state !== 'tour') return;
   if ((player.jumpY || 0) > 0.3) return; /* airborne: a jump hops over traffic */
   const inFare = game.state === 'dropoff';
   const nCars = effTraffic();
@@ -5305,6 +5635,9 @@ function checkHits(dt) {
       player.speed *= 0.4;
       if (inFare) { game.timeLeft = Math.max(0, game.timeLeft - 5); game.fareHits = (game.fareHits || 0) + 1; toast('خبطت عربية! −5 ث', 'bad'); }
       else if (game.state === 'pickup') { game.money = Math.max(0, game.money - 1); toast('خبطت عربية! −1 ج', 'bad'); }
+      /* 2026-12-19 — body damage: repaired at a petrol station for money,
+         or billed at the end of the run (see updateService / endRun). */
+      game.damage = clamp((game.damage || 0) + 7, 0, 100);
       if (inFare) game.comfort = clamp((game.comfort === undefined ? 0.7 : game.comfort) - 0.3, 0, 1);
       else toast('خبطت عربية!', 'bad');
       sfxThudCar(); /* Task 6 — car thud (was blip 180) */
@@ -5323,12 +5656,179 @@ function checkHits(dt) {
       p.fleeT = 1.4;
       if (inFare) { game.timeLeft = Math.max(0, game.timeLeft - 3); game.fareHits = (game.fareHits || 0) + 1; toast('خبطت حد! −3 ث', 'bad'); }
       else if (game.state === 'pickup') { game.money = Math.max(0, game.money - 1); toast('خبطت حد! −1 ج', 'bad'); }
+      game.damage = clamp((game.damage || 0) + 4, 0, 100);
       if (inFare) game.comfort = clamp((game.comfort === undefined ? 0.7 : game.comfort) - 0.45, 0, 1);
       else toast('خبطت حد!', 'bad');
       sfxThudPed(); /* Task 6 — ped bump, softer + higher than the car thud (was blip 180) */
       return;
     }
   }
+}
+
+/* ------------------------------------------------------------------ fuel, repairs, petrol stations (2026-12-19)
+   The money had to become a decision, not a score. A shift now costs:
+     - بنزين: the tank drains with speed and distance. A full tank is ~5
+       minutes of steady driving, so a 5-fare shift usually needs one stop.
+       Refuelling is paid from the money in your hand, then the wallet.
+     - إصلاح: every crash dents the body. Damage is repaired at the same
+       station for money, or billed at the end of the run (a worse rate),
+       so a reckless shift eats its own profit.
+   Both prices are per unit, so a top-up is proportional: a quick splash
+   costs what it gives. Nothing here touches speed, steering, jump or
+   drift; an empty tank only cuts the throttle (the engine is off), which
+   is what an empty tank should do.
+   The four stations are the real El Mahalla petrol stations from OSM
+   (amenity=fuel), converted with the map's own lat/lon formula and snapped
+   to the nearest drivable road, so every one of them is reachable. */
+const FUEL_PRICE = 0.15;        /* ج per tank unit — a full 100-unit tank = 15 ج */
+const REPAIR_PRICE = 0.35;      /* ج per damage point at the pump */
+const REPAIR_BILL_RATE = 0.5;   /* ج per damage point left unrepaired at run end */
+const FUEL_UNITS_PER_S = 30;    /* pump flow */
+const REPAIR_PTS_PER_S = 18;    /* workshop speed */
+function fuelMax() { return 100 + 25 * upLevel('tank'); }
+function ecoMult() { return 1 - 0.15 * upLevel('eco'); }
+const STATIONS = [
+  { name: 'بنزينة الأسيوطي', lat: 30.9791418, lon: 31.177436 },
+  { name: 'بنزينة الكموني', lat: 30.9749345, lon: 31.1684864 },
+  { name: 'بنزينة التعاون', lat: 30.9648773, lon: 31.1631907 },
+  { name: 'بنزينة لواية', lat: 30.9662107, lon: 31.1634714 }
+].map((st) => ({
+  name: st.name,
+  x: (st.lon - 31.1683) * 95430,
+  z: (30.9724 - st.lat) * 110540,
+  r: 18
+}));
+/* Snap every pump onto the road (the OSM point can sit inside the station
+   forecourt, off the drivable network). */
+for (const st of STATIONS) {
+  const nr = nearestRoad(st.x, st.z, 400);
+  if (nr) { st.x = nr.cx; st.z = nr.cz; }
+}
+/* A simple canopy + pumps + sign per station (4 groups, ~6 meshes each —
+   cheap enough for the low-quality path, and they read as a بنزينة from
+   the road). */
+(function buildStations() {
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xe6e0d2, roughness: 0.8 });
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.7, metalness: 0.3 });
+  const pumpMat = new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.6 });
+  const signMat = new THREE.MeshStandardMaterial({ color: 0x2f6fb0, roughness: 0.7, emissive: 0x1b3d63, emissiveIntensity: 0.5 });
+  for (const st of STATIONS) {
+    const g = new THREE.Group();
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(9, 0.45, 6), roofMat);
+    roof.position.y = 3.9; g.add(roof);
+    for (const dx of [-3.4, 3.4]) for (const dz of [-2.1, 2.1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.9, 0.35), postMat);
+      post.position.set(dx, 1.95, dz); g.add(post);
+    }
+    for (const dx of [-2.2, 2.2]) {
+      const pump = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.5, 0.6), pumpMat);
+      pump.position.set(dx, 0.75, 0); g.add(pump);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.35, 0.65), signMat);
+      head.position.set(dx, 1.65, 0); g.add(head);
+    }
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.35, 2.4, 0.35), postMat);
+    sign.position.set(-6.4, 1.2, 0); g.add(sign);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.25, 1.1, 2.6), signMat);
+    board.position.set(-6.4, 2.7, 0); g.add(board);
+    /* Sit the canopy beside the road, not on it: offset along the road
+       normal so traffic keeps its lane. */
+    const nr = nearestRoad(st.x, st.z, 60);
+    let px = 1, pz = 0;
+    if (nr && nr.seg) {
+      const dx = nr.seg.x2 - nr.seg.x1, dz = nr.seg.z2 - nr.seg.z1;
+      const L = Math.hypot(dx, dz) || 1;
+      px = -dz / L; pz = dx / L;
+    }
+    g.position.set(st.x + px * 15, 0, st.z + pz * 15);
+    g.rotation.y = Math.atan2(-px, -pz);
+    scene.add(g);
+    st.cx = st.x + px * 15; st.cz = st.z + pz * 15;
+    /* A small blue marker on the road point so the pump is findable. */
+    st.marker = makeMarker(0x6fd3ff);
+    st.marker.position.set(st.x, 0, st.z);
+    st.marker.scale.setScalar(0.5);
+  }
+})();
+function stationNear() {
+  for (const st of STATIONS) if (Math.hypot(st.x - player.x, st.z - player.z) < st.r) return st;
+  return null;
+}
+/* Pay a cost from the money in hand first, then the wallet. Returns false
+   (and takes nothing) when the two cannot cover it. */
+function payCost(cost) {
+  if (cost <= 0) return true;
+  if (game.money + PLAYER.wallet + 1e-6 < cost) return false;
+  let left = cost;
+  const a = Math.min(game.money, left);
+  game.money -= a; left -= a;
+  if (left > 1e-6) {
+    const b = Math.min(PLAYER.wallet, left);
+    PLAYER.wallet -= b; left -= b;
+    if (b > 0) savePlayer();
+  }
+  return left <= 1e-6;
+}
+/* Tank drain: an idle engine sips, speed burns. 100 units ≈ 5 minutes at
+   45 km/h, so a long shift wants a stop at the pump. */
+function updateFuel(dt) {
+  if (game.state === 'over') return;
+  const kmh = Math.abs(player.speed) * 3.6;
+  const burn = (0.10 + 0.0052 * kmh) * ecoMult();
+  const before = game.fuel;
+  game.fuel = Math.max(0, game.fuel - burn * dt);
+  if (before > 0 && game.fuel <= 0 && !game.fuelWarned) {
+    game.fuelWarned = true;
+    toast('البنزين خلص! الموتور وقف — عبي أو اطلب جركن', 'bad');
+    sfxCancel();
+  }
+  if (game.fuel > 6) game.fuelWarned = false;
+  updateService(dt);
+}
+/* Standing still inside a station forecourt: fill the tank, then fix the
+   body, both paid per unit while you wait. Driving off stops it. */
+let serviceMsg = '';
+function updateService(dt) {
+  const st = stationNear();
+  game.atStation = st ? st.name : '';
+  if (!st) { serviceMsg = ''; return; }
+  if (Math.abs(player.speed) > 1.6) { serviceMsg = st.name + ' — قف عشان تعبي'; return; }
+  let did = '';
+  if (game.fuel < fuelMax() - 0.5) {
+    const want = Math.min(fuelMax() - game.fuel, FUEL_UNITS_PER_S * dt);
+    const afford = Math.min(want, (game.money + PLAYER.wallet) / FUEL_PRICE);
+    if (afford > 0.02 && payCost(afford * FUEL_PRICE)) {
+      game.fuel = Math.min(fuelMax(), game.fuel + afford);
+      game.spentFuel = (game.spentFuel || 0) + afford * FUEL_PRICE;
+      did = 'بتعبي بنزين';
+    } else if (!game.noMoneyWarn) {
+      game.noMoneyWarn = true;
+      toast('مش معاك فلوس تعبي بنزين', 'bad');
+    }
+  } else if (game.damage > 0.5) {
+    const want = Math.min(game.damage, REPAIR_PTS_PER_S * dt);
+    const afford = Math.min(want, (game.money + PLAYER.wallet) / REPAIR_PRICE);
+    if (afford > 0.02 && payCost(afford * REPAIR_PRICE)) {
+      game.damage = Math.max(0, game.damage - afford);
+      game.spentRepair = (game.spentRepair || 0) + afford * REPAIR_PRICE;
+      did = 'بتصلّح العربية';
+    }
+  }
+  serviceMsg = did
+    ? st.name + ' — ' + did + ' · بنزين ' + Math.round(game.fuel) + '/' + fuelMax() + ' · معاك ' + Math.round(game.money + PLAYER.wallet) + ' ج'
+    : (game.fuel >= fuelMax() - 0.5 && game.damage <= 0.5 ? st.name + ' — تمام، متكمل' : '');
+}
+/* Jerry-can rescue: the one way out of an empty tank when no pump is near.
+   Six pounds, or free when you have nothing at all (a nearby driver helps
+   out) — so an empty tank can never strand a run with no money. */
+function buyJerry() {
+  if (game.fuel > 0.5) return;
+  const cost = 6;
+  if (payCost(cost)) toast('جركن بنزين — ' + cost + ' ج', 'good');
+  else toast('الأسطى اللي جنبك عطاك جركن ببلاش', '');
+  game.fuel = Math.min(fuelMax(), game.fuel + 25);
+  game.fuelWarned = false;
+  sfxCash();
+  updateHUD(1);
 }
 
 /* ------------------------------------------------------------------ rival tuk-tuk (2026-12-18)
@@ -5354,6 +5854,11 @@ const rivalWheels = (() => {
 function rivalPatience() {
   const d = SET.difficulty === 'hard' ? -8 : SET.difficulty === 'easy' ? 8 : 0;
   return 40 + upLevel('rep') * 8 + d;
+}
+/* 2026-12-19 — a personality's own patience: a مستعجل gets picked up by the
+   rival tuk-tuk sooner, a كريم waits longer. */
+function spotPatience(w) {
+  return rivalPatience() * ((w && w.pax && w.pax.patience) || 1);
 }
 function rivalAllowed() { return PLAYER.activeVehicle !== 'tuk2' && (SET.mode === 'fare' || SET.mode === 'rush'); }
 function hideRival() {
@@ -5422,10 +5927,11 @@ function updateRival(dt) {
     let target = null, bestAge = 0;
     for (const w of game.waiting) {
       const age = rivalAge.get(w) || 0;
-      if (age < pat) continue;
+      const wp = spotPatience(w);
+      if (age < wp) continue;
       /* the passenger the player is already driving at is spared a little
          longer, so the rival punishes standing still, not a long approach */
-      if (near && w === near.w && age < pat * 1.6) continue;
+      if (near && w === near.w && age < wp * 1.6) continue;
       if (age > bestAge) { bestAge = age; target = w; }
     }
     if (target) startRival(target);
@@ -5467,7 +5973,25 @@ const elMoney = $('money'), elFares = $('fares'), elTask = $('taskline'),
   elStreet = $('street'), elTimerWrap = $('timerwrap'), elTimer = $('timerfill'),
   elSmoothWrap = $('smoothwrap'), elSmooth = $('smoothfill'),
   elWallet = $('wallet'), /* N6: wallet balance on the HUD */
-  elArrow = $('arrow'), elArrowT = $('arrowt');
+  elArrow = $('arrow'), elArrowT = $('arrowt'),
+  /* 2026-12-19 — fuel + condition bars, station line, jerry-can button. */
+  elFuel = $('fuelfill'), elFuelPct = $('fuelpct'), elDmg = $('dmgfill'), elDmgPct = $('dmgpct'),
+  elService = $('serviceline'), elJerry = $('jerry'), elClock = $('clockchip');
+/* What the dropoff line says, per mission type. */
+function missionVerb() {
+  const m = game.mission || MISSIONS.fare;
+  if (m.key === 'delivery') return 'سلّم الطلبية';
+  if (m.key === 'stand') return 'وصّل التلاتة';
+  if (m.key === 'urgent') return 'وصّل بسرعة (مستعجل)';
+  return 'وصّل الراكب';
+}
+function clockStr() {
+  const h = SET.tod === 'auto' ? cityClock.h
+    : SET.tod === 'night' ? 22 : SET.tod === 'dusk' ? 18.4 : 12.5;
+  const hh = Math.floor(h) % 24, mm = Math.floor((h - Math.floor(h)) * 60);
+  const h12 = hh % 12 === 0 ? 12 : hh % 12;
+  return h12 + ':' + String(mm).padStart(2, '0') + (hh < 12 ? ' ص' : ' م');
+}
 function updateTask() {
   if (game.state === 'free') elTask.textContent = 'طيران حر — سوق براحتك';
   else if (game.state === 'tour') {
@@ -5482,13 +6006,15 @@ function updateTask() {
   else if (game.state === 'pickup') elTask.textContent = game.waiting.length > 1
     ? game.waiting.length + ' ركاب مستنيين — اختار أقرب واحد' + (SET.mode === 'rush' ? ' — زحمة!' : '') + rivalWarn()
     : (SET.mode === 'rush' ? 'روح ناحية الراكب — زحمة!' : 'روح ناحية الراكب') + rivalWarn();
+  else if (game.state === 'waitspot') elTask.textContent = 'استنى الراكب — ' + Math.ceil(game.waitLeft || 0) + ' ث';
   else if (game.state === 'dropoff') {
-    /* Phase 6 — the mood rides along on the task line, so a hurried
-       passenger's pressure stays visible for the whole trip. */
-    const ms = game.mood ? (game.mood.key === 'hurried' ? ' — مستعجل!' : game.mood.key === 'relaxed' ? ' — على مهلك' : '') : '';
+    /* The mission and the passenger's personality both ride along on the
+       task line, so the deal stays visible for the whole trip. */
+    const ms = game.mood && game.mood.key !== 'normal' ? ' — ' + game.mood.name : '';
+    const rush = SET.mode === 'rush' ? ' — بسرعة!' : '';
     elTask.textContent = game.destName
-      ? (SET.mode === 'rush' ? 'وصّل الراكب — ' + game.destName + ' — بسرعة!' + ms : 'وصّل الراكب — ' + game.destName + ms)
-      : (SET.mode === 'rush' ? 'وصّل الراكب — بسرعة!' + ms : 'وصّل الراكب' + ms);
+      ? missionVerb() + ' — ' + game.destName + ms + rush
+      : missionVerb() + ms + rush;
   }
   else if (game.state === 'over') elTask.textContent = SET.mode === 'fare' ? 'خلص الشيفت!' : 'خلص الجيم!';
   else if (game.state === 'done') elTask.textContent = 'تمام! راكب جديد جاي…';
@@ -5579,19 +6105,51 @@ function updateHUD(dt) {
   hudT += dt;
   if (hudT < 0.1) return;
   hudT = 0;
-  elMoney.textContent = game.money;
+  elMoney.textContent = Math.round(game.money);   /* petrol leaves fractions behind */
   /* Fare/rush show shift progress (fares / shift length), other modes the plain count. */
   elFares.textContent = SET.mode === 'fare' ? game.fares + '/' + SHIFT_FARES
     : SET.mode === 'rush' ? game.fares + '/' + RUSH_FARES : game.fares;
   if (elWallet) elWallet.textContent = PLAYER.wallet; /* N6: wallet on the HUD */
   /* Chase countdown on the task line (refreshed with the HUD, 10x/sec). */
   if (game.state === 'chase') elTask.textContent = 'اهرب من المرور! صمدت ' + Math.ceil(game.chaseT || 0) + ' / ' + CHASE_SURVIVE + ' ث';
-  /* Pickup task line, live: how many are waiting + distance to the nearest. */
+  /* Pickup task line, live: how many are waiting + distance to the nearest
+     and what job he is offering (see MISSIONS). */
   if (game.state === 'pickup') {
     const n = nearestWaiting();
+    const job = n && n.w && n.w.m ? ' · ' + (MISSIONS[n.w.m] || MISSIONS.fare).name : '';
     elTask.textContent = game.waiting.length > 1
-      ? game.waiting.length + ' ركاب مستنيين — أقرب واحد على بُعد ' + (n ? Math.round(n.d) : '…') + ' م' + (SET.mode === 'rush' ? ' — زحمة!' : '') + rivalWarn()
-      : (SET.mode === 'rush' ? 'روح ناحية الراكب — زحمة!' : 'روح ناحية الراكب') + rivalWarn();
+      ? game.waiting.length + ' مستنيين — أقرب واحد ' + (n ? Math.round(n.d) : '…') + ' م' + job + (SET.mode === 'rush' ? ' — زحمة!' : '') + rivalWarn()
+      : (SET.mode === 'rush' ? 'روح ناحية الراكب — زحمة!' : 'روح ناحية الراكب') + job + rivalWarn();
+  }
+  /* 2026-12-19 — the wait job counts down on the task line. */
+  if (game.state === 'waitspot') {
+    elTask.textContent = 'استنى الراكب — ' + Math.ceil(game.waitLeft || 0) + ' ث';
+  }
+  if (game.state === 'dropoff' && game.destName) {
+    const ms = game.mood && game.mood.key !== 'normal' ? ' — ' + game.mood.name : '';
+    elTask.textContent = missionVerb() + ' — ' + game.destName + ms + (SET.mode === 'rush' ? ' — بسرعة!' : '');
+  }
+  /* Vitals: fuel and body condition (2026-12-19). */
+  if (elFuel) {
+    const fmax = fuelMax();
+    const f = clamp((game.fuel === undefined ? fmax : game.fuel) / fmax, 0, 1);
+    elFuel.style.width = (f * 100).toFixed(0) + '%';
+    elFuel.className = f < 0.15 ? 'bad' : f < 0.35 ? 'warn' : '';
+    if (elFuelPct) elFuelPct.textContent = Math.round(f * 100) + '%';
+  }
+  if (elDmg) {
+    const dmg = clamp(game.damage || 0, 0, 100);
+    elDmg.style.width = (100 - dmg).toFixed(0) + '%';
+    elDmg.className = dmg > 65 ? 'bad' : dmg > 30 ? 'warn' : '';
+    if (elDmgPct) elDmgPct.textContent = dmg < 5 ? 'تمام' : dmg < 35 ? 'خفيف' : dmg < 70 ? 'مخبوط' : 'تعبان';
+  }
+  if (elService) {
+    elService.textContent = serviceMsg || '';
+    elService.classList.toggle('hidden', !serviceMsg);
+  }
+  if (elJerry) {
+    const need = (game.fuel === undefined ? 1 : game.fuel) <= 0.5;
+    elJerry.classList.toggle('hidden', !(need && running && game.state !== 'over'));
   }
   /* N1 — tour task line, live: current stop + progress + distance to the
      drive-to point (game.tx/tz, the nearest road point to the landmark). */
@@ -5608,8 +6166,19 @@ function updateHUD(dt) {
      the nearest named street within 80 m (the old spawn left it blank). */
   let nm = roadAhead && roadAhead.seg ? roadAhead.seg.name : '';
   if (!nm) nm = nearestNamedStreet(player.x, player.z, 80);
-  if (elStreet.textContent !== nm) elStreet.textContent = nm || '';
-  if (game.state === 'dropoff') {
+  if (elStreet.textContent !== (nm || '')) elStreet.textContent = nm || '';
+  /* 2026-12-19 — the city clock in the compass card's corner. */
+  if (elClock) {
+    const cs = running ? clockStr() : '—';
+    if (elClock.textContent !== cs) elClock.textContent = cs;
+  }
+  if (game.state === 'waitspot') {
+    elTimerWrap.classList.add('on');
+    const f = clamp((game.waitLeft || 0) / (game.waitT || 1), 0, 1);
+    elTimer.style.width = (f * 100) + '%';
+    elTimer.className = f < 0.4 ? 'warn' : '';
+    if (elSmoothWrap) elSmoothWrap.classList.remove('on');
+  } else if (game.state === 'dropoff') {
     elTimerWrap.classList.add('on');
     const f = clamp(game.timeLeft / game.limit, 0, 1);
     elTimer.style.width = (f * 100) + '%';
@@ -5979,6 +6548,8 @@ function horn() {
   if (ok) sfxLog.push('horn');
 }
 $('horn').addEventListener('pointerdown', (e) => { e.preventDefault(); horn(); });
+/* 2026-12-19 — jerry-can rescue, only visible with an empty tank. */
+if (elJerry) elJerry.addEventListener('click', () => buyJerry());
 /* Stunt buttons (Crazy Taxi, 2026-12-18): نط = jump (press), دريفت = drift
    (HOLD — pointer capture, like the gas/brake pads, so multi-touch works:
    steer with one finger, hold drift with another). */
@@ -6196,6 +6767,11 @@ function startRun() {
      rival home (see the rival section). */
   rivalAge.clear();
   hideRival();
+  /* 2026-12-19 — every run starts with a full tank and a straight body;
+     the shift's own fuel and repair spending is what the economy meters. */
+  game.fuel = fuelMax(); game.fuelWarned = false; game.noMoneyWarn = false;
+  game.damage = 0; game.spentFuel = 0; game.spentRepair = 0; game.bill = 0;
+  game.mission = MISSIONS.fare; game.mood = null; game.waitLeft = 0; game.waitT = 0;
   game.waiting = []; hideWaitingMarkers();
   if (SET.mode === 'free') {
     game.state = 'free'; game.tx = player.x; game.tz = player.z;
@@ -6275,7 +6851,9 @@ function frame(now) {
   fpsN++; fpsT += dt;
   if (fpsT >= 0.5) { fps = Math.round(fpsN / fpsT); fpsN = 0; fpsT = 0; }
   if (running && !paused) {
+    updateDayCycle(dt);
     updatePlayer(dt);
+    updateFuel(dt);
     updateTraffic(dt);
     updatePeds(dt);
     updatePolice(dt);
@@ -6411,7 +6989,9 @@ if (location.hash.indexOf('dev') >= 0) {
   window.__step = (n, dt) => {
     const d = dt || 1 / 60;
     for (let i = 0; i < (n || 60); i++) {
+      updateDayCycle(d);
       updatePlayer(d);
+      updateFuel(d);
       updateTraffic(d);
       updatePeds(d);
       updatePolice(d);
@@ -6433,6 +7013,36 @@ if (location.hash.indexOf('dev') >= 0) {
     return { quads: g.pos.length / 18, sample: out };
   };
   window.__drift = () => ({ held: driftHeld, slide: player.slide });
+  /* 2026-12-19 — day cycle, economy and mission hooks (test only). */
+  window.__clock = () => ({
+    h: Math.round(cityClock.h * 100) / 100, tod: SET.tod,
+    glow: lampGlowMat ? Math.round(lampGlowMat.opacity * 100) / 100 : null,
+    glowVisible: !!(lampGlowMesh && lampGlowMesh.visible),
+    windowEmissive: matWindowEmissive ? Math.round(matWindowEmissive[0].emissiveIntensity * 100) / 100 : null,
+    traffic: effTraffic(), rush: hourRush(cityClock.h), fog: [scene.fog.near, scene.fog.far]
+  });
+  window.__setClock = (h) => { cityClock.h = ((h % 24) + 24) % 24; applyTod(); };
+  window.__fuel = () => ({
+    fuel: Math.round((game.fuel || 0) * 10) / 10, max: fuelMax(),
+    damage: Math.round((game.damage || 0) * 10) / 10,
+    spentFuel: Math.round((game.spentFuel || 0) * 10) / 10,
+    spentRepair: Math.round((game.spentRepair || 0) * 10) / 10,
+    bill: game.bill || 0, station: game.atStation || '', msg: serviceMsg || ''
+  });
+  window.__setFuel = (f) => { game.fuel = f; };
+  window.__setDamage = (d) => { game.damage = d; };
+  window.__stations = () => STATIONS.map((s) => ({ name: s.name, x: Math.round(s.x), z: Math.round(s.z), r: s.r, cx: Math.round(s.cx), cz: Math.round(s.cz) }));
+  window.__missions = { defs: MISSIONS, personas: PERSONAS, fuelPrice: FUEL_PRICE, repairPrice: REPAIR_PRICE };
+  window.__jerry = buyJerry;
+  window.__teleport = (x, z, ang) => { player.x = x; player.z = z; if (ang !== undefined) player.ang = ang; player.speed = 0; };
+  window.__testSpot = (mKey, pKey, dist) => {
+    const d0 = dist || 18;
+    const p = roadPointNear(d0, d0 + 6);
+    const w = { x: p.x, z: p.z, ang: p.ang, m: MISSIONS[mKey] ? mKey : 'fare', pax: PERSONAS.find((q) => q.key === pKey) || PERSONAS[0] };
+    game.waiting = [w];
+    syncWaitingMarkers(); syncPickupTarget();
+    return { x: Math.round(w.x), z: Math.round(w.z), m: w.m, pax: w.pax.key };
+  };
   window.__rival = {
     state: () => ({ on: rival.on, phase: rival.phase, x: rival.x, z: rival.z, t: rival.t, w: rival.w, stolen: rival.stolen }),
     age: () => { const o = {}; for (const [w, a] of rivalAge) o[Math.round(w.x) + ',' + Math.round(w.z)] = Math.round(a * 10) / 10; return o; },

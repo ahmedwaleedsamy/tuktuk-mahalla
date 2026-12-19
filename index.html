@@ -31,8 +31,14 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
     <div id="taskline">دور على الراكب</div>
     <div id="timerwrap"><div id="timerfill"></div></div>
     <div id="smoothwrap" title="سواقة ناعمة"><div id="smoothfill"></div></div>
+    <div id="vitals">
+      <div class="vital" id="vital-fuel"><span class="vlabel">بنزين</span><div class="vbar"><div id="fuelfill"></div></div><b id="fuelpct">100%</b></div>
+      <div class="vital" id="vital-dmg"><span class="vlabel">حالة</span><div class="vbar"><div id="dmgfill"></div></div><b id="dmgpct">تمام</b></div>
+    </div>
+    <div id="serviceline" class="hidden"></div>
   </div>
   <div id="compass">
+    <div id="clockchip">7:12 ص</div>
     <canvas id="compass-strip" width="560" height="64"></canvas>
     <div id="compass-near"></div>
   </div>
@@ -50,6 +56,7 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
 <button id="jumpbtn" class="round-btn" aria-label="نط">نط</button>
 <button id="driftbtn" class="round-btn" aria-label="دريفت">دريفت</button>
 <button id="pause" class="round-btn small" aria-label="وقف">II</button>
+<button id="jerry" class="round-btn jerry hidden" aria-label="جركن بنزين">جركن</button>
 
 <div id="pads">
   <div class="pad left">
@@ -69,6 +76,7 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
 </div>
 
 <div id="toast"></div>
+<div id="paxsay"></div>
 
 <button id="gear" class="round-btn small gear" aria-label="إعدادات">⚙</button>
 
@@ -87,6 +95,7 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
     <div class="srow"><span>المشاة شغالين</span><input type="checkbox" id="s-peds"></div>
     <div class="srow"><span>وقت اليوم</span>
       <select id="s-tod">
+        <option value="auto">تلقائي — ساعة المدينة</option>
         <option value="dusk">مغربية</option>
         <option value="day">نهار</option>
         <option value="night">ليل</option>
@@ -212,6 +221,7 @@ window.onerror=function(m,src,l,c){window.__errs.push(m+' @'+l+':'+c);var d=docu
     <div class="best"><span id="overlabel">مشاوير:</span> <span id="overfares">0</span></div>
     <div class="best" id="overbestrow">أحسن مشوار: <span id="overbest">0</span> ج</div>
     <div class="best" id="overtimerow">الوقت: <span id="overtime">0:00</span></div>
+    <div class="best" id="overspendrow">بنزين: <span id="overfuel">0</span> ج — إصلاح: <span id="overrepair">0</span> ج</div>
     <button id="again" class="big">تاني</button>
   </div>
 </div>
